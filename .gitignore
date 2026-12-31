@@ -1,0 +1,20 @@
+# Proprietary Samsung APK dumps & jadx output
+dump/
+*.apk
+*.aab
+
+# Gradle / Android build outputs
+.gradle/
+build/
+*/build/
+local.properties
+*.keystore
+*.jks
+
+# Packaged output zips
+*.zip
+
+# IDE / OS noise
+.idea/
+*.iml
+.DS_Store

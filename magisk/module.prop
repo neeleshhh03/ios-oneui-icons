@@ -1,0 +1,6 @@
+id=ios-oneui-icons
+name=iOS One UI Icons
+version=1.0.0
+versionCode=1
+author=ios-oneui-icons
+description=One UI Home icon cache companion for the iOS One UI Icons LSPosed module. Flushes only icon caches (never launcher.db) on One UI 8.0, 8.5 and 9.0.
