@@ -55,16 +55,10 @@ object StyleEngine {
     }
 
     fun resolvePalette(context: Context?, config: ThemeConfig): StylePalette {
-        return if (config.mode == StyleMode.FLUX) {
-            val state = WallpaperTone.state(context)
-            StylePalettes.resolve(
-                config,
-                fluxDarkForWallpaper = state.fluxDark,
-                wallpaperColor = state.primaryColor
-            )
-        } else {
-            StylePalettes.resolve(config)
-        }
+        // Every style now adapts to the wallpaper tone state (Dark rim tint,
+        // Clear/Tinted glass tint & accent, Flux polarity, glass opacity).
+        val state = WallpaperTone.state(context)
+        return StylePalettes.resolve(config, wallpaper = state)
     }
 
     fun styleDrawable(
@@ -154,26 +148,35 @@ object StyleEngine {
         if (palette.usesMonochromeGlyph) {
             val monoClone = DrawableUtils.clone(originalMonochrome, context)
             if (monoClone != null) {
-                // Tinted copy drives the visible foreground.
-                val visibleMono = DrawableUtils.clone(originalMonochrome, context) ?: monoClone
-                foregroundOut = tintGlyph(visibleMono, palette.glyphColor)
+                // Shaded monochrome rendering preserves alpha plus internal
+                // shading/highlights and a soft top-to-bottom sheen.
+                val shaded = buildShadedMonoDrawable(context, monoClone, palette)
+                foregroundOut = if (shaded != null) {
+                    shaded
+                } else {
+                    val visibleMono = DrawableUtils.clone(originalMonochrome, context) ?: monoClone
+                    tintGlyph(visibleMono, palette.glyphColor)
+                }
                 // Untinted clone kept as the API 33 monochrome layer.
                 monochromeOut = DrawableUtils.clone(originalMonochrome, context)
             } else {
-                val silhouette = buildSilhouetteDrawable(context, originalForeground, palette.glyphColor)
+                val silhouette = buildSilhouetteDrawable(context, originalForeground, palette)
                 foregroundOut = silhouette ?: buildFallbackForeground(context, originalForeground, palette)
                 monochromeOut = originalMonochrome?.let { DrawableUtils.clone(it, context) }
             }
         } else {
-            // Dark mode: subdued original foreground on the #1C1C1E tile.
+            // Dark mode: keep the original foreground fully vibrant on the
+            // obsidian glass tile (subtle saturation/contrast lift only).
             val fgClone = DrawableUtils.clone(originalForeground, context)
             if (fgClone != null) {
                 fgClone.mutate()
-                fgClone.colorFilter = android.graphics.ColorMatrixColorFilter(ColorMatrices.subduedDark())
+                fgClone.colorFilter =
+                    android.graphics.ColorMatrixColorFilter(ColorMatrices.subduedDark())
                 foregroundOut = fgClone
             } else if (originalForeground != null) {
-                val fallbackPalette = StylePalettes.resolve(ThemeConfig(mode = StyleMode.DARK))
-                foregroundOut = LegacyTintDrawable(originalForeground, fallbackPalette)
+                val legacy = LegacyTintDrawable(originalForeground, palette)
+                DrawableUtils.applyBounds(legacy, originalForeground)
+                foregroundOut = legacy
             } else {
                 foregroundOut = ColorDrawable(Color.TRANSPARENT)
             }
@@ -204,28 +207,93 @@ object StyleEngine {
     }
 
     /**
-     * Builds a monochrome glyph drawable from the foreground's extracted
-     * silhouette. Returns null when nothing usable could be extracted.
+     * Builds a shaded monochrome glyph from an API 33 monochrome layer. The
+     * layer's alpha is preserved and the glyph gets internal shading and a
+     * soft top-to-bottom sheen instead of a flat single-color tint.
+     */
+    private fun buildShadedMonoDrawable(
+        context: Context?,
+        monochrome: Drawable,
+        palette: StylePalette
+    ): Drawable? {
+        return try {
+            val size = SilhouetteExtractor.RENDER_SIZE
+            val pixels = SilhouetteExtractor.renderToPixels(monochrome, context, size)
+            val hash = SilhouetteExtractor.hashPixels(pixels)
+            val cacheKey = "mono|$hash|$size|${palette.glyphColor}|" +
+                "${palette.glyphHighlight}|${palette.glyphShadow}"
+            silhouetteCache.get(cacheKey)?.let { return bitmapDrawable(it, context) }
+
+            val mask = IntArray(pixels.size)
+            var kept = 0
+            for (i in pixels.indices) {
+                val a = (pixels[i] ushr 24) and 0xFF
+                mask[i] = a
+                if (a > 32) kept++
+            }
+            if (kept < 8) return null
+
+            val bitmap = SilhouetteExtractor.shadedMonochromeBitmap(
+                mask = mask,
+                width = size,
+                height = size,
+                palette = palette,
+                sourcePixels = pixels,
+                monochromeLayer = true
+            )
+            silhouetteCache.put(cacheKey, bitmap)
+            bitmapDrawable(bitmap, context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Builds a shaded glyph drawable from the foreground's extracted
+     * silhouette. Broken/clipped extractions fall back to a smooth
+     * luminance-mapped glyph inside the native mask. Returns null when nothing
+     * usable could be extracted.
      */
     private fun buildSilhouetteDrawable(
         context: Context?,
         foreground: Drawable?,
-        glyphColor: Int
+        palette: StylePalette
     ): Drawable? {
         if (foreground == null) return null
         return try {
             val size = SilhouetteExtractor.RENDER_SIZE
             val pixels = SilhouetteExtractor.renderToPixels(foreground, context, size)
             val hash = SilhouetteExtractor.hashPixels(pixels)
-            val cacheKey = "$hash|$size|$glyphColor"
+            val cacheKey = "sil|$hash|$size|${palette.mode.id}|${palette.glyphColor}|" +
+                "${palette.glyphHighlight}|${palette.glyphShadow}"
             silhouetteCache.get(cacheKey)?.let { return bitmapDrawable(it, context) }
 
-            val mask = SilhouetteExtractor.foregroundMask(pixels, size, size)
-            var kept = 0
-            for (a in mask) if (a > 32) kept++
-            if (kept < 8) return null
-
-            val bitmap = SilhouetteExtractor.tintMask(mask, size, size, glyphColor)
+            val extraction = SilhouetteExtractor.extractForeground(pixels, size, size)
+            val bitmap: Bitmap = if (extraction.broken) {
+                val nativeAlpha = SilhouetteExtractor.alphaChannel(pixels)
+                var visible = 0
+                for (a in nativeAlpha) if (a > 16) visible++
+                if (visible < 8) return null
+                SilhouetteExtractor.smoothLuminanceGlyphBitmap(
+                    pixels = pixels,
+                    width = size,
+                    height = size,
+                    palette = palette,
+                    nativeMask = nativeAlpha
+                )
+            } else {
+                var kept = 0
+                for (a in extraction.mask) if (a > 32) kept++
+                if (kept < 8) return null
+                SilhouetteExtractor.shadedMonochromeBitmap(
+                    mask = extraction.mask,
+                    width = size,
+                    height = size,
+                    palette = palette,
+                    sourcePixels = pixels,
+                    monochromeLayer = false
+                )
+            }
             silhouetteCache.put(cacheKey, bitmap)
             bitmapDrawable(bitmap, context)
         } catch (_: Throwable) {
@@ -245,6 +313,11 @@ object StyleEngine {
             clone.mutate()
             clone.colorFilter = android.graphics.ColorMatrixColorFilter(ColorMatrices.legacyTint(palette))
             return clone
+        }
+        if (originalForeground != null) {
+            val legacy = LegacyTintDrawable(originalForeground, palette)
+            DrawableUtils.applyBounds(legacy, originalForeground)
+            return legacy
         }
         return ColorDrawable(Color.TRANSPARENT)
     }
@@ -291,7 +364,10 @@ object StyleEngine {
         val pixels = IntArray(raw.width * raw.height)
         raw.getPixels(pixels, 0, raw.width, 0, 0, raw.width, raw.height)
         val contentHash = SilhouetteExtractor.hashPixels(pixels)
-        val cacheKey = "$contentHash:${raw.width}x${raw.height}:${config.styleHash}"
+        val paletteKey = "${palette.mode.id}:${palette.tileColorTop}:${palette.tileColorMid}:" +
+            "${palette.tileColorBottom}:${palette.rimTopLeft}:${palette.rimBottomRight}:" +
+            "${palette.highlightColor}:${palette.glyphColor}:${palette.glyphHighlight}:${palette.glyphShadow}"
+        val cacheKey = "$contentHash:${raw.width}x${raw.height}:${config.styleHash}:$paletteKey"
 
         val cached = bitmapCache.get(cacheKey)
         if (cached != null) {

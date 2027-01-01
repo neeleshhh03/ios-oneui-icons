@@ -3,16 +3,13 @@ package com.iosoneui.icons.live
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.util.LruCache
 import com.iosoneui.icons.config.StylePalette
 import com.iosoneui.icons.config.StylePalettes
 import com.iosoneui.icons.config.ThemeConfig
+import com.iosoneui.icons.core.LiquidGlass
 import com.iosoneui.icons.core.SilhouetteExtractor
-import com.iosoneui.icons.core.TileDrawable
 import java.time.LocalDateTime
 import java.time.format.TextStyle
 import java.util.Locale
@@ -25,9 +22,9 @@ import kotlin.math.sin
  * Renders themed, real-time Clock and Calendar live icons.
  *
  * The base bitmap from LiveIconManager is used only as the native shape alpha
- * mask (so One UI's mask/inset/padding are preserved exactly). The tile is our
- * frosted [TileDrawable]; the clock/calendar face is drawn on top in the
- * palette's glyph / accent colors.
+ * mask (so One UI's mask/inset/padding are preserved exactly). The tile is
+ * rendered by [LiquidGlass] (3-stop glass, specular wash, mask-edge rim); the
+ * clock/calendar face is drawn on top in the palette's glyph / accent colors.
  */
 object LiveIconRenderer {
     enum class Kind { CLOCK, CALENDAR }
@@ -59,18 +56,10 @@ object LiveIconRenderer {
             val w = base.width
             val h = base.height
             val maskHash = alphaHash(base)
-            val accent = secondHandColor(palette, config)
-            val bgKey = "$maskHash:${w}x$h:${palette.mode.id}:${palette.tileColor}:${palette.tileColorTop}:" +
-                "${palette.rimColor}:${palette.highlightColor}:${palette.glyphColor}"
-            val faceLabel = when (kind) {
-                Kind.CLOCK -> if (config.secondHand) {
-                    "c:${now.year}-${now.monthValue}-${now.dayOfMonth}-${now.hour}-${now.minute}-${now.second}"
-                } else {
-                    "c:${now.year}-${now.monthValue}-${now.dayOfMonth}-${now.hour}-${now.minute}"
-                }
-                Kind.CALENDAR -> "d:${now.toLocalDate()}:${Locale.getDefault()}"
-            }
-            val faceKey = "$bgKey|$faceLabel|$accent"
+            val accent = LiveIconKeys.accentColor(palette, config)
+            val bgKey = LiveIconKeys.backgroundKey(maskHash, w, h, palette)
+            val faceLabel = LiveIconKeys.faceLabel(kind, now, config)
+            val faceKey = LiveIconKeys.faceKey(bgKey, kind, now, config, palette)
             faceCache.get(faceKey)?.let { return it }
 
             val background = backgroundCache.get(bgKey) ?: buildBackground(base, bgKey, palette).also {
@@ -126,35 +115,18 @@ object LiveIconRenderer {
     private fun buildBackground(base: Bitmap, key: String, palette: StylePalette): Bitmap {
         val w = base.width
         val h = base.height
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val tile = TileDrawable(palette)
-        tile.setBounds(0, 0, w, h)
-        tile.draw(canvas)
-        // Clip the tile to the native icon shape carried by the base bitmap's
-        // normalized alpha channel.
-        val mask = Bitmap.createBitmap(
-            normalizedMaskPixels(base), w, h, Bitmap.Config.ARGB_8888
+        val maskPixels = normalizedMaskPixels(base)
+        // Same Liquid Glass stack as adaptive/bitmap icons: 3-stop tile,
+        // top-left specular wash and a diagonal rim hugging the real native
+        // mask edge via a distance transform.
+        val pixels = LiquidGlass.renderGlassBackground(
+            mask = maskPixels,
+            width = w,
+            height = h,
+            palette = palette,
+            includeRim = true
         )
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        canvas.drawBitmap(mask, Rect(0, 0, w, h), Rect(0, 0, w, h), paint)
-        paint.xfermode = null
-        mask.recycle()
-        return out
-    }
-
-    private fun secondHandColor(palette: StylePalette, config: ThemeConfig): Int {
-        val accent = config.tintColor
-        return if (palette.darkStyle) {
-            if (StylePalettes.relativeLuminance(accent) < 0.28f) {
-                StylePalettes.lighten(accent, 0.48f)
-            } else {
-                accent
-            }
-        } else {
-            StylePalettes.darken(accent, 0.10f)
-        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun drawClock(
@@ -282,7 +254,8 @@ object LiveIconRenderer {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
 
-        // Weekday label in the accent hue.
+        // Weekday label in the wallpaper/tint accent hue with a subtle
+        // shadow for crisp contrast on both light and dark glass.
         textPaint.color = accent
         textPaint.textSize = unit * 0.105f
         textPaint.letterSpacing = 0.04f
@@ -293,9 +266,16 @@ object LiveIconRenderer {
             textPaint.textSize *= weekMaxWidth / weekWidth
         }
         val weekFm = textPaint.fontMetrics
-        canvas.drawText(weekday, cx, weekCenterY - (weekFm.ascent + weekFm.descent) / 2f, textPaint)
+        val weekBaseline = weekCenterY - (weekFm.ascent + weekFm.descent) / 2f
+        val shadowPaint = Paint(textPaint).apply {
+            color = if (palette.darkStyle) 0x66000000 else 0x33FFFFFF
+            letterSpacing = textPaint.letterSpacing
+            textSize = textPaint.textSize
+        }
+        canvas.drawText(weekday, cx, weekBaseline + unit * 0.008f, shadowPaint)
+        canvas.drawText(weekday, cx, weekBaseline, textPaint)
 
-        // Day number in the main glyph color.
+        // Day number in the bright/dark main glyph color.
         textPaint.color = palette.glyphColor
         textPaint.letterSpacing = 0f
         textPaint.textSize = unit * 0.40f
@@ -306,6 +286,66 @@ object LiveIconRenderer {
         }
         val dayFm = textPaint.fontMetrics
         val dayCenterY = cy + unit * 0.09f
-        canvas.drawText(day, cx, dayCenterY - (dayFm.ascent + dayFm.descent) / 2f, textPaint)
+        val dayBaseline = dayCenterY - (dayFm.ascent + dayFm.descent) / 2f
+        shadowPaint.color = if (palette.darkStyle) 0x55000000 else 0x2EFFFFFF
+        shadowPaint.textSize = textPaint.textSize
+        canvas.drawText(day, cx, dayBaseline + unit * 0.012f, shadowPaint)
+        canvas.drawText(day, cx, dayBaseline, textPaint)
+    }
+}
+
+/**
+ * Pure cache-key helpers shared by [LiveIconRenderer] and local JVM tests.
+ * Kept outside the renderer object so tests can verify Clock/Calendar cache
+ * invalidation without constructing Android bitmaps or LRU caches.
+ */
+internal object LiveIconKeys {
+    fun backgroundKey(
+        maskHash: Long,
+        width: Int,
+        height: Int,
+        palette: StylePalette
+    ): String = "$maskHash:${width}x$height:${palette.mode.id}:" +
+        "${palette.tileColorTop}:${palette.tileColorMid}:${palette.tileColorBottom}:" +
+        "${palette.rimTopLeft}:${palette.rimBottomRight}:${palette.highlightColor}"
+
+    fun faceLabel(
+        kind: LiveIconRenderer.Kind,
+        now: LocalDateTime,
+        config: ThemeConfig
+    ): String = when (kind) {
+        LiveIconRenderer.Kind.CLOCK -> if (config.secondHand) {
+            "c:${now.year}-${now.monthValue}-${now.dayOfMonth}-${now.hour}-${now.minute}-${now.second}"
+        } else {
+            "c:${now.year}-${now.monthValue}-${now.dayOfMonth}-${now.hour}-${now.minute}"
+        }
+        LiveIconRenderer.Kind.CALENDAR -> "d:${now.toLocalDate()}:${Locale.getDefault()}"
+    }
+
+    fun faceKey(
+        backgroundKey: String,
+        kind: LiveIconRenderer.Kind,
+        now: LocalDateTime,
+        config: ThemeConfig,
+        palette: StylePalette
+    ): String = "$backgroundKey|${faceLabel(kind, now, config)}|${accentColor(palette, config)}"
+
+    /** Weekday / second-hand accent: wallpaper auto-accent or manual tint. */
+    fun accentColor(palette: StylePalette, config: ThemeConfig): Int {
+        val base = palette.accentColor.takeIf { it != 0 } ?: config.tintColor
+        val lum = StylePalettes.relativeLuminance(base)
+        return if (palette.darkStyle) {
+            when {
+                lum < 0.30f -> StylePalettes.lighten(base, 0.52f)
+                lum > 0.82f -> base
+                else -> base
+            }
+        } else {
+            when {
+                lum > 0.62f -> StylePalettes.darken(base, 0.34f)
+                lum < 0.18f -> StylePalettes.lighten(base, 0.14f)
+                else -> base
+            }
+        }
     }
 }

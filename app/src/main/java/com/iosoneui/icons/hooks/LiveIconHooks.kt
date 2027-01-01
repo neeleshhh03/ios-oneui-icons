@@ -7,7 +7,6 @@ import android.content.IntentFilter
 import android.graphics.drawable.Drawable
 import android.view.View
 import com.iosoneui.icons.config.HookProfile
-import com.iosoneui.icons.config.StyleMode
 import com.iosoneui.icons.core.IconStyler
 import com.iosoneui.icons.core.RemoteConfig
 import com.iosoneui.icons.core.WallpaperTone
@@ -123,6 +122,36 @@ object LiveIconHooks {
     }
 
     private fun hookSupplier(supplierClass: Class<*>) {
+        // Track every LiveIconSupplier as soon as it is constructed. Calendar
+        // suppliers may not invoke updateIcon(View) at all until midnight, so
+        // constructor registration guarantees both Clock and Calendar entries
+        // exist for config/wallpaper/tick refreshes.
+        val ctor = supplierClass.declaredConstructors.firstOrNull { ctor ->
+            ctor.parameterTypes.size >= 3 &&
+                ctor.parameterTypes[0].name == "java.lang.ref.WeakReference" &&
+                ctor.parameterTypes[1].name == "java.lang.ref.WeakReference"
+        }
+        if (ctor != null) {
+            try {
+                de.robv.android.xposed.XposedBridge.hookMethod(
+                    ctor,
+                    object : de.robv.android.xposed.XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            try {
+                                val supplier = param.thisObject ?: return
+                                LiveIconController.onSupplierRegistered(supplier)
+                            } catch (t: Throwable) {
+                                HookRuntime.logError("$TAG supplier registration failed", t)
+                            }
+                        }
+                    }
+                )
+                HookRuntime.log("Hooked LiveIconSupplier constructor")
+            } catch (t: Throwable) {
+                HookRuntime.logError("$TAG unable to hook LiveIconSupplier constructor", t)
+            }
+        }
+
         // Hook private updateIcon(View) only (there are bridge overloads).
         HookRuntime.hook(
             supplierClass,
@@ -201,7 +230,10 @@ object LiveIconHooks {
                     IconStyler.clearCaches()
                     LiveIconController.onWallpaperChanged()
                     val snapshot = RemoteConfig.current()
-                    if (snapshot.config.mode == StyleMode.FLUX) {
+                    if (!snapshot.config.isDefault) {
+                        // Every mode adapts to wallpaper tone now (Dark rim tint,
+                        // Clear/Tinted glass tint & accent, Flux polarity), so
+                        // flush the launcher icon cache for all non-default modes.
                         IconCacheInvalidator.flush(
                             "ios-oneui:wallpaper:${snapshot.styleHash.take(12)}",
                             true

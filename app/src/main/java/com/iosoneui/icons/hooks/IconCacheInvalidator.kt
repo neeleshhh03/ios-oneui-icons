@@ -11,11 +11,12 @@ import java.lang.reflect.Method
  *
  * The IconSource (`l1`) instance is captured from its constructor. We call the
  * coroutine entry point `clearIconCacheAndDB(reason, updateCacheOnly=true,
- * forceClear=false, continuation)` using a Continuation proxy implementing the
+ * forceClear=true, continuation)` using a Continuation proxy implementing the
  * launcher's own Kotlin interface. As an immediate, synchronous supplement we
  * also clear the in-memory `f6.d0` icon map through `k(reason, false)`, so the
  * launcher is guaranteed to re-request icons from our drawable hooks even if
- * the coroutine path defers disk work.
+ * the coroutine path defers disk work. `launcher.db` is never deleted or
+ * modified by this module.
  */
 object IconCacheInvalidator {
     private const val TAG = "IconCacheInvalidator"
@@ -41,13 +42,16 @@ object IconCacheInvalidator {
         if (!bypassThrottle && now - lastFlushAt < 500L) return
         lastFlushAt = now
 
-        val handler = Handler(Looper.getMainLooper())
+        // Clear the in-memory f6.d0 map synchronously first so the very next
+        // icon request re-renders through our drawable hooks. Disk/coroutine
+        // work is posted to the main thread afterwards.
+        try {
+            clearInMemoryCache(reason)
+        } catch (t: Throwable) {
+            HookRuntime.logError("$TAG in-memory clear failed", t)
+        }
+
         val run = Runnable {
-            try {
-                clearInMemoryCache(reason)
-            } catch (t: Throwable) {
-                HookRuntime.logError("$TAG in-memory clear failed", t)
-            }
             try {
                 clearThroughIconSource(reason)
             } catch (t: Throwable) {
@@ -55,9 +59,9 @@ object IconCacheInvalidator {
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            handler.post(run)
+            run.run()
         } else {
-            handler.post(run)
+            Handler(Looper.getMainLooper()).post(run)
         }
     }
 
@@ -100,7 +104,9 @@ object IconCacheInvalidator {
         val continuation = HookRuntime.createTargetContinuation(targetLoader)
             ?: return
         try {
-            method.invoke(source, reason, true, false, continuation)
+            // (reason, updateCacheOnly=true, forceClear=true, continuation):
+            // force a real cache clear while never touching launcher.db.
+            method.invoke(source, reason, true, true, continuation)
             HookRuntime.log("$TAG clearIconCacheAndDB invoked: $reason")
         } catch (t: Throwable) {
             HookRuntime.logError("$TAG clearIconCacheAndDB invocation failed", t)

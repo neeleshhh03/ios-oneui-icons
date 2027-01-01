@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
-import com.iosoneui.icons.config.StyleMode
+import com.iosoneui.icons.config.StylePalette
 import com.iosoneui.icons.config.ThemeConfig
 import com.iosoneui.icons.core.IconStyler
 import com.iosoneui.icons.core.RemoteConfig
@@ -37,7 +37,8 @@ object LiveIconController {
         var base: Bitmap?,
         var lastSecond: Int = -1,
         var lastMinuteKey: Long = Long.MIN_VALUE,
-        var lastDateKey: Int = Int.MIN_VALUE
+        var lastDateKey: Int = Int.MIN_VALUE,
+        var appliedKey: String? = null
     )
 
     private val entries = WeakHashMap<Any, Entry>()
@@ -47,15 +48,37 @@ object LiveIconController {
     // Hooks entry points
     // ---------------------------------------------------------------------
 
+    /**
+     * Called right after a LiveIconSupplier is constructed. Calendar suppliers
+     * rarely call updateIcon(View) (only when the day changes), so registering
+     * them here guarantees both Clock and Calendar are tracked and refreshed on
+     * config / wallpaper / tick changes.
+     */
+    fun onSupplierRegistered(supplier: Any) {
+        runOnMain {
+            val kind = kindOf(supplier) ?: return@runOnMain
+            val appItem = appItemOf(supplier) ?: return@runOnMain
+            val view = viewOf(supplier)
+            val entry = entryFor(supplier, kind, appItem, view)
+            ensureBase(supplier, entry)
+            val config = RemoteConfig.current().config
+            if (!config.isDefault) {
+                if (entry.base == null && view != null) {
+                    invokeNativeUpdateIcon(supplier, view)
+                    refreshBase(supplier, entry, appItem)
+                }
+                if (entry.base != null) {
+                    apply(supplier, entry, config, LocalDateTime.now())
+                }
+            }
+            refreshTicker()
+        }
+    }
+
     fun onUpdateIconAfter(supplier: Any, view: View?) {
         runOnMain {
             val snapshot = RemoteConfig.current()
             val config = snapshot.config
-            if (config.isDefault) {
-                entries.remove(supplier)
-                refreshTicker()
-                return@runOnMain
-            }
             val kind = kindOf(supplier)
             if (kind == null) {
                 entries.remove(supplier)
@@ -69,28 +92,13 @@ object LiveIconController {
                 return@runOnMain
             }
             val component = componentOf(appItem)
-            val entry = entries[supplier] ?: Entry(
-                supplierRef = WeakReference(supplier),
-                appItemRef = WeakReference(appItem),
-                viewRef = view?.let { WeakReference(it) },
-                kind = kind,
-                base = null
-            )
-            entries[supplier] = entry
-
-            entry.kind = kind
-            entry.appItemRef = WeakReference(appItem)
-            if (view != null) entry.viewRef = WeakReference(view)
-            if (entry.viewRef?.get() == null) {
-                val v = viewOf(supplier)
-                if (v != null) entry.viewRef = WeakReference(v)
-            }
+            val entry = entryFor(supplier, kind, appItem, view)
 
             val base = component?.let { liveIconBitmap(it) }
                 ?: bitmapFromLocalIcon(supplier)
             if (base != null) entry.base = base
 
-            if (entry.base != null) {
+            if (!config.isDefault && entry.base != null) {
                 apply(supplier, entry, config, LocalDateTime.now())
             }
             refreshTicker()
@@ -98,21 +106,38 @@ object LiveIconController {
     }
 
     fun onGetAfter(supplier: Any) {
-        // If the native get() ran before our update hook installed an entry,
-        // schedule a refresh so the next frame shows the themed live icon.
-        if (isMainThread()) {
-            if (!entries.containsKey(supplier) && !RemoteConfig.current().config.isDefault) {
-                val view = viewOf(supplier)
-                if (view != null) onUpdateIconAfter(supplier, view)
-            }
-        } else {
-            runOnMain {
-                if (!entries.containsKey(supplier) && !RemoteConfig.current().config.isDefault) {
-                    val view = viewOf(supplier)
-                    if (view != null) onUpdateIconAfter(supplier, view)
+        // If the native get() ran before updateIcon installed an entry (or the
+        // base bitmap is still missing), schedule a refresh so the next frame
+        // shows the themed live icon for both Clock and Calendar.
+        val refresh = refresh@{
+            val config = RemoteConfig.current().config
+            val existing = entries[supplier]
+            if (!config.isDefault && existing != null && existing.base?.isRecycled == false) {
+                val context = viewOf(supplier)?.context ?: HookRuntime.appContext
+                if (context != null) {
+                    val palette = StyleEngine.resolvePalette(context, config)
+                    if (existing.appliedKey == paletteKey(config, palette)) return@refresh
+                } else if (existing.appliedKey != null) {
+                    return@refresh
                 }
             }
+            val kind = kindOf(supplier) ?: return@refresh
+            val appItem = appItemOf(supplier) ?: return@refresh
+            val view = viewOf(supplier)
+            val entry = entryFor(supplier, kind, appItem, view)
+            ensureBase(supplier, entry)
+            if (!config.isDefault) {
+                if (entry.base == null && view != null) {
+                    invokeNativeUpdateIcon(supplier, view)
+                    refreshBase(supplier, entry, appItem)
+                }
+                if (entry.base != null) {
+                    apply(supplier, entry, config, LocalDateTime.now())
+                }
+            }
+            refreshTicker()
         }
+        if (isMainThread()) refresh() else runOnMain { refresh() }
     }
 
     fun onClearBefore(supplier: Any) {
@@ -133,13 +158,13 @@ object LiveIconController {
             WallpaperTone.invalidate()
 
             val previousSuppliers = entries.keys.toList()
-            val wasDefault = newConfig.isDefault
+            val nowDefault = newConfig.isDefault
 
             // Invalidate LiveIconManager's cached base images so they are
             // rebuilt through our drawable hooks under the new style.
             clearLiveMapAll()
 
-            if (wasDefault) {
+            if (nowDefault) {
                 entries.clear()
                 for (supplier in previousSuppliers) {
                     resetSupplierToNative(supplier)
@@ -150,15 +175,18 @@ object LiveIconController {
 
             val now = LocalDateTime.now()
             emitUpdateEvents(now)
-            for (supplier in previousSuppliers) {
+            val suppliers = (previousSuppliers + entries.keys.toList()).distinct()
+            for (supplier in suppliers) {
                 val entry = entries[supplier] ?: continue
-                if (entry.appItemRef.get() == null) continue
+                val appItem = entry.appItemRef.get() ?: continue
+                entry.kind = kindOf(supplier) ?: entry.kind
                 val view = entry.viewRef?.get() ?: viewOf(supplier)?.also {
                     entry.viewRef = WeakReference(it)
                 }
                 if (view != null) {
                     invokeNativeUpdateIcon(supplier, view)
                 }
+                refreshBase(supplier, entry, appItem)
                 if (entry.base != null) {
                     apply(supplier, entry, newConfig, now)
                 }
@@ -173,16 +201,23 @@ object LiveIconController {
             IconStyler.clearCaches()
             LiveIconRenderer.clearCaches()
             val config = RemoteConfig.current().config
-            if (config.isDefault || config.mode != StyleMode.FLUX) {
-                if (!config.isDefault) {
-                    // Non-flux modes are unaffected by the wallpaper; nothing to do.
-                }
+            if (config.isDefault) {
                 refreshTicker()
                 return@runOnMain
             }
             val now = LocalDateTime.now()
             for ((supplier, entry) in entries.entries.toList()) {
-                if (entry.appItemRef.get() == null) continue
+                val appItem = entry.appItemRef.get() ?: continue
+                val view = entry.viewRef?.get() ?: viewOf(supplier)?.also {
+                    entry.viewRef = WeakReference(it)
+                }
+                if (entry.base == null) {
+                    refreshBase(supplier, entry, appItem)
+                    if (entry.base == null && view != null) {
+                        invokeNativeUpdateIcon(supplier, view)
+                        refreshBase(supplier, entry, appItem)
+                    }
+                }
                 if (entry.base != null) {
                     apply(supplier, entry, config, now)
                 }
@@ -207,13 +242,14 @@ object LiveIconController {
                 return@runOnMain
             }
             for ((supplier, entry) in entries.entries.toList()) {
-                if (entry.appItemRef.get() == null) continue
+                val appItem = entry.appItemRef.get() ?: continue
                 val view = entry.viewRef?.get() ?: viewOf(supplier)?.also {
                     entry.viewRef = WeakReference(it)
                 }
                 if (view != null) {
                     invokeNativeUpdateIcon(supplier, view)
                 }
+                refreshBase(supplier, entry, appItem)
                 if (entry.base != null) {
                     apply(supplier, entry, config, now)
                 }
@@ -234,9 +270,12 @@ object LiveIconController {
             }
             val now = LocalDateTime.now()
             for ((supplier, entry) in entries.entries.toList()) {
-                if (entry.appItemRef.get() == null) continue
-                val view = entry.viewRef?.get() ?: viewOf(supplier)
+                val appItem = entry.appItemRef.get() ?: continue
+                val view = entry.viewRef?.get() ?: viewOf(supplier)?.also {
+                    entry.viewRef = WeakReference(it)
+                }
                 if (view != null) invokeNativeUpdateIcon(supplier, view)
+                refreshBase(supplier, entry, appItem)
                 if (entry.base != null) apply(supplier, entry, config, now)
             }
             refreshTicker()
@@ -262,14 +301,26 @@ object LiveIconController {
                 iterator.remove()
                 continue
             }
+            if (entry.base == null || entry.base?.isRecycled == true) {
+                val appItem = entry.appItemRef.get() ?: continue
+                refreshBase(supplier, entry, appItem)
+                if (entry.base == null) {
+                    val view = entry.viewRef?.get() ?: viewOf(supplier)
+                    if (view != null) {
+                        invokeNativeUpdateIcon(supplier, view)
+                        refreshBase(supplier, entry, appItem)
+                    }
+                }
+            }
             val base = entry.base ?: continue
             if (base.isRecycled) continue
+            val minuteDue = minuteKey != entry.lastMinuteKey
             when (entry.kind) {
                 LiveIconRenderer.Kind.CLOCK -> {
                     val due = if (config.secondHand) {
                         now.second != entry.lastSecond
                     } else {
-                        minuteKey != entry.lastMinuteKey
+                        minuteDue
                     }
                     if (due) {
                         apply(supplier, entry, config, now)
@@ -277,7 +328,7 @@ object LiveIconController {
                 }
 
                 LiveIconRenderer.Kind.CALENDAR -> {
-                    if (dateKey != entry.lastDateKey) {
+                    if (dateKey != entry.lastDateKey || minuteDue) {
                         apply(supplier, entry, config, now)
                     }
                 }
@@ -314,6 +365,9 @@ object LiveIconController {
         config: ThemeConfig,
         now: LocalDateTime
     ): Boolean {
+        if (entry.base == null || entry.base?.isRecycled == true) {
+            ensureBase(supplier, entry)
+        }
         val base = entry.base ?: return false
         if (base.isRecycled) return false
         val view = entry.viewRef?.get()
@@ -344,7 +398,56 @@ object LiveIconController {
         entry.lastSecond = now.second
         entry.lastMinuteKey = minuteKeyOf(now)
         entry.lastDateKey = dateKeyOf(now)
+        entry.appliedKey = paletteKey(config, palette)
         return true
+    }
+
+    private fun paletteKey(config: ThemeConfig, palette: StylePalette): String =
+        "${config.styleHash}|${palette.mode.id}:${palette.tileColorTop}:${palette.tileColorMid}:" +
+            "${palette.tileColorBottom}:${palette.rimTopLeft}:${palette.rimBottomRight}:" +
+            "${palette.highlightColor}:${palette.glyphColor}:${palette.glyphHighlight}:" +
+            "${palette.glyphShadow}:${palette.accentColor}"
+
+    private fun entryFor(
+        supplier: Any,
+        kind: LiveIconRenderer.Kind,
+        appItem: Any,
+        view: View?
+    ): Entry {
+        val entry = entries[supplier] ?: Entry(
+            supplierRef = WeakReference(supplier),
+            appItemRef = WeakReference(appItem),
+            viewRef = view?.let { WeakReference(it) },
+            kind = kind,
+            base = null
+        )
+        entries[supplier] = entry
+        entry.kind = kind
+        entry.appItemRef = WeakReference(appItem)
+        if (view != null) entry.viewRef = WeakReference(view)
+        if (entry.viewRef?.get() == null) {
+            val v = viewOf(supplier)
+            if (v != null) entry.viewRef = WeakReference(v)
+        }
+        return entry
+    }
+
+    private fun ensureBase(supplier: Any, entry: Entry): Bitmap? {
+        val existing = entry.base
+        if (existing != null && !existing.isRecycled) return existing
+        val appItem = entry.appItemRef.get()
+        val component = appItem?.let { componentOf(it) }
+        val base = component?.let { liveIconBitmap(it) }
+            ?: bitmapFromLocalIcon(supplier)
+        if (base != null) entry.base = base
+        return base
+    }
+
+    private fun refreshBase(supplier: Any, entry: Entry, appItem: Any) {
+        val component = componentOf(appItem)
+        val base = component?.let { liveIconBitmap(it) }
+            ?: bitmapFromLocalIcon(supplier)
+        if (base != null) entry.base = base
     }
 
     private fun resetSupplierToNative(supplier: Any) {

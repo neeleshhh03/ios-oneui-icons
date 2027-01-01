@@ -56,9 +56,30 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+// Unit tests run on the full JDK (e.g. java.awt / javax.imageio for mockups),
+// so let the Kotlin test compiler see the JDK instead of the Android-only
+// bootclasspath.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.contains("UnitTest")) {
+        compilerOptions.noJdk.set(false)
+    }
 }
 
 dependencies {
+    // Offline JUnit 4 from the local Gradle distribution (no remote download).
+    testImplementation(
+        files(
+            File(gradle.gradleHomeDir, "lib/junit-4.13.2.jar"),
+            File(gradle.gradleHomeDir, "lib/hamcrest-core-1.3.jar")
+        )
+    )
+
     // Legacy Xposed API (compile-only: provided by LSPosed at runtime).
     compileOnly("de.robv.android.xposed:api:82")
 

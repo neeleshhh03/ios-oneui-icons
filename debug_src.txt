@@ -1,0 +1,2408 @@
+===== app/src/main/java/com/iosoneui/icons/config/StylePalette.kt =====
+package com.iosoneui.icons.config
+
+import android.graphics.Color
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Resolved colors for one style pass. All colors are ARGB.
+ */
+data class StylePalette(
+    val mode: StyleMode,
+    val tileColor: Int,
+    val tileColorTop: Int,
+    val rimColor: Int,
+    val glyphColor: Int,
+    val highlightColor: Int,
+    val usesMonochromeGlyph: Boolean,
+    val darkStyle: Boolean,
+    val fluxDark: Boolean = false
+)
+
+/**
+ * Color utilities and palette resolution for every mode.
+ */
+object StylePalettes {
+    const val DARK_TILE = 0xFF1C1C1E.toInt()
+
+    /**
+     * @param fluxDarkForWallpaper when [StyleMode.FLUX] is active, whether the
+     * current wallpaper is dark (luminance below 0.5). Ignored for other modes.
+     * @param wallpaperColor dominant wallpaper color for FLUX glass tinting.
+     */
+    fun resolve(
+        config: ThemeConfig,
+        fluxDarkForWallpaper: Boolean = false,
+        wallpaperColor: Int? = null
+    ): StylePalette {
+        val opacity = config.normalizedOpacity
+        val accent = if (config.mode == StyleMode.FLUX && wallpaperColor != null) {
+            wallpaperColor
+        } else {
+            config.tintColor
+        }
+        val alpha = (opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+
+        return when (config.mode) {
+            StyleMode.DEFAULT -> StylePalette(
+                mode = config.mode,
+                tileColor = Color.TRANSPARENT,
+                tileColorTop = Color.TRANSPARENT,
+                rimColor = Color.TRANSPARENT,
+                glyphColor = Color.WHITE,
+                highlightColor = Color.TRANSPARENT,
+                usesMonochromeGlyph = false,
+                darkStyle = false
+            )
+
+            StyleMode.DARK -> StylePalette(
+                mode = config.mode,
+                tileColor = DARK_TILE,
+                tileColorTop = blend(DARK_TILE, 0xFFFFFFFF.toInt(), 0.08f),
+                rimColor = withAlpha(Color.WHITE, 0.14f),
+                // Subdued original artwork; glyphColor is only used for silhouette fallbacks.
+                glyphColor = blend(Color.WHITE, accent, 0.18f),
+                highlightColor = withAlpha(Color.WHITE, 0.06f),
+                usesMonochromeGlyph = false,
+                darkStyle = true
+            )
+
+            StyleMode.CLEAR_LIGHT -> StylePalette(
+                mode = config.mode,
+                tileColor = argb(alpha, 236, 241, 249),
+                tileColorTop = argb(alpha, 255, 255, 255),
+                rimColor = argb(178, 255, 255, 255),
+                glyphColor = 0xFF3B4454.toInt(), // slate monochrome
+                highlightColor = argb(96, 255, 255, 255),
+                usesMonochromeGlyph = true,
+                darkStyle = false
+            )
+
+            StyleMode.CLEAR_DARK -> StylePalette(
+                mode = config.mode,
+                tileColor = argb(alpha, 22, 24, 30),
+                tileColorTop = argb(alpha, 42, 46, 56),
+                rimColor = argb(74, 255, 255, 255),
+                glyphColor = 0xFFF4F6FA.toInt(), // white monochrome
+                highlightColor = argb(40, 255, 255, 255),
+                usesMonochromeGlyph = true,
+                darkStyle = true
+            )
+
+            StyleMode.TINTED_LIGHT -> StylePalette(
+                mode = config.mode,
+                tileColor = withAlpha(blend(0xFFF4F6FA.toInt(), accent, 0.16f), alpha / 255f),
+                tileColorTop = withAlpha(blend(0xFFFFFFFF.toInt(), accent, 0.08f), alpha / 255f),
+                rimColor = withAlpha(blend(0xFFFFFFFF.toInt(), accent, 0.35f), 0.62f),
+                glyphColor = darken(accent, 0.46f),
+                highlightColor = withAlpha(blend(0xFFFFFFFF.toInt(), accent, 0.1f), 0.42f),
+                usesMonochromeGlyph = true,
+                darkStyle = false
+            )
+
+            StyleMode.TINTED_DARK -> StylePalette(
+                mode = config.mode,
+                tileColor = withAlpha(blend(0xFF0F1116.toInt(), accent, 0.24f), alpha / 255f),
+                tileColorTop = withAlpha(blend(0xFF232733.toInt(), accent, 0.26f), alpha / 255f),
+                rimColor = withAlpha(lighten(accent, 0.55f), 0.30f),
+                glyphColor = lighten(accent, 0.62f),
+                highlightColor = withAlpha(lighten(accent, 0.6f), 0.16f),
+                usesMonochromeGlyph = true,
+                darkStyle = true
+            )
+
+            StyleMode.FLUX -> {
+                if (fluxDarkForWallpaper) {
+                    StylePalette(
+                        mode = config.mode,
+                        tileColor = withAlpha(blend(0xFF101218.toInt(), accent, 0.16f), alpha / 255f),
+                        tileColorTop = withAlpha(blend(0xFF2B3040.toInt(), accent, 0.18f), alpha / 255f),
+                        rimColor = withAlpha(lighten(accent, 0.55f), 0.30f),
+                        glyphColor = 0xFFF7F9FF.toInt(),
+                        highlightColor = withAlpha(Color.WHITE, 0.14f),
+                        usesMonochromeGlyph = true,
+                        darkStyle = true,
+                        fluxDark = true
+                    )
+                } else {
+                    val glyph = if (relativeLuminance(accent) > 0.42f) {
+                        darken(accent, 0.55f)
+                    } else {
+                        0xFF222B3B.toInt()
+                    }
+                    StylePalette(
+                        mode = config.mode,
+                        tileColor = withAlpha(blend(0xFFF1F5FC.toInt(), accent, 0.14f), alpha / 255f),
+                        tileColorTop = withAlpha(blend(0xFFFFFFFF.toInt(), accent, 0.06f), alpha / 255f),
+                        rimColor = withAlpha(blend(0xFFFFFFFF.toInt(), accent, 0.25f), 0.66f),
+                        glyphColor = glyph,
+                        highlightColor = withAlpha(Color.WHITE, 0.45f),
+                        usesMonochromeGlyph = true,
+                        darkStyle = false,
+                        fluxDark = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun argb(alpha: Int, r: Int, g: Int, b: Int): Int =
+        (alpha.coerceIn(0, 255) shl 24) or
+            (r.coerceIn(0, 255) shl 16) or
+            (g.coerceIn(0, 255) shl 8) or
+            b.coerceIn(0, 255)
+
+    fun withAlpha(color: Int, alpha: Float): Int {
+        val a = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
+        return (a shl 24) or (color and 0x00FFFFFF)
+    }
+
+    /** Blends [fg] over [bg]; ratio 0 = bg, 1 = fg. Alpha ignored. */
+    fun blend(bg: Int, fg: Int, ratio: Float): Int {
+        val t = ratio.coerceIn(0f, 1f)
+        val r = (Color.red(bg) * (1f - t) + Color.red(fg) * t).roundToInt()
+        val g = (Color.green(bg) * (1f - t) + Color.green(fg) * t).roundToInt()
+        val b = (Color.blue(bg) * (1f - t) + Color.blue(fg) * t).roundToInt()
+        return argb(255, r, g, b)
+    }
+
+    fun lighten(color: Int, amount: Float): Int = blend(color, 0xFFFFFFFF.toInt(), amount)
+
+    fun darken(color: Int, amount: Float): Int = blend(color, 0xFF000000.toInt(), amount)
+
+    fun relativeLuminance(color: Int): Float {
+        fun channel(c: Int): Float {
+            val s = c / 255f
+            return if (s <= 0.03928f) s / 12.92f else ((s + 0.055f) / 1.055f).pow(2.4f)
+        }
+        return 0.2126f * channel(Color.red(color)) +
+            0.7152f * channel(Color.green(color)) +
+            0.0722f * channel(Color.blue(color))
+    }
+
+    fun isDark(color: Int): Boolean = relativeLuminance(color) < 0.45f
+
+    /** Perceptual-ish color distance in 0..1 range, ignoring alpha. */
+    fun colorDistance(a: Int, b: Int): Float {
+        val dh = max(Color.red(a), Color.red(b)) - min(Color.red(a), Color.red(b))
+        val dg = max(Color.green(a), Color.green(b)) - min(Color.green(a), Color.green(b))
+        val db = max(Color.blue(a), Color.blue(b)) - min(Color.blue(a), Color.blue(b))
+        // Weighted Euclidean distance, normalized by sqrt(3)*255.
+        return kotlin.math.sqrt((dh * dh * 0.9f + dg * dg * 1.2f + db * db * 0.7f) / 3f) / 255f
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/core/WallpaperTone.kt =====
+package com.iosoneui.icons.core
+
+import android.app.WallpaperManager
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.SystemClock
+import com.iosoneui.icons.config.StylePalettes
+
+/**
+ * Wallpaper luminance / dominant-tone sampling for Flux mode.
+ * The result is cached briefly (30 s) and invalidated whenever the wallpaper
+ * id changes or ACTION_WALLPAPER_CHANGED is observed.
+ */
+object WallpaperTone {
+    private const val CACHE_TTL_MS = 30_000L
+
+    data class State(
+        val fluxDark: Boolean,
+        val primaryColor: Int,
+        val wallpaperId: Int,
+        val timestamp: Long
+    )
+
+    @Volatile
+    private var cached: State? = null
+
+    fun state(context: Context?): State {
+        val now = SystemClock.elapsedRealtime()
+        val ctx = context?.applicationContext
+        val currentId = try {
+            if (ctx != null) {
+                (ctx.getSystemService(Context.WALLPAPER_SERVICE) as? WallpaperManager)
+                    ?.getWallpaperId(WallpaperManager.FLAG_SYSTEM) ?: -1
+            } else {
+                -1
+            }
+        } catch (_: Throwable) {
+            -1
+        }
+
+        val previous = cached
+        if (previous != null && now - previous.timestamp in 0..CACHE_TTL_MS &&
+            (currentId == -1 || previous.wallpaperId == currentId)
+        ) {
+            return previous
+        }
+
+        val computed = compute(ctx, currentId, now)
+        cached = computed
+        return computed
+    }
+
+    fun isDarkWallpaper(context: Context?): Boolean = state(context).fluxDark
+
+    fun wallpaperColor(context: Context?): Int? = state(context).primaryColor.takeIf { it != 0 }
+
+    fun invalidate() {
+        cached = null
+    }
+
+    private fun compute(context: Context?, wallpaperId: Int, now: Long): State {
+        if (context != null) {
+            try {
+                val wm = context.getSystemService(Context.WALLPAPER_SERVICE) as? WallpaperManager
+                val colors = wm?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                val primary = colors?.primaryColor?.toArgb()
+                if (primary != null) {
+                    val dark = StylePalettes.relativeLuminance(primary) < 0.48f
+                    return State(dark, primary, wallpaperId, now)
+                }
+            } catch (_: Throwable) {
+                // Fall through to night-mode heuristic.
+            }
+        }
+        val night = try {
+            val uiMode = context?.resources?.configuration?.uiMode?.and(Configuration.UI_MODE_NIGHT_MASK)
+            uiMode == Configuration.UI_MODE_NIGHT_YES
+        } catch (_: Throwable) {
+            false
+        }
+        return State(night, if (night) Color.DKGRAY else Color.LTGRAY, wallpaperId, now)
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/core/IconStyler.kt =====
+package com.iosoneui.icons.core
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
+import com.iosoneui.icons.config.ThemeConfig
+
+/**
+ * Public facade used by the Xposed hooks. Passing a DEFAULT config is always a
+ * pass-through so Default mode leaves One UI Home completely untouched.
+ */
+object IconStyler {
+    fun styleDrawable(
+        context: Context?,
+        drawable: Drawable?,
+        componentKey: String,
+        config: ThemeConfig
+    ): Drawable? {
+        if (drawable == null) return null
+        return try {
+            StyleEngine.styleDrawable(context, drawable, componentKey, config)
+        } catch (_: Throwable) {
+            drawable
+        }
+    }
+
+    fun styleBitmap(
+        context: Context?,
+        bitmap: Bitmap?,
+        componentKey: String,
+        config: ThemeConfig
+    ): Bitmap? {
+        if (bitmap == null) return null
+        return try {
+            StyleEngine.styleBitmap(context, bitmap, componentKey, config)
+        } catch (_: Throwable) {
+            bitmap
+        }
+    }
+
+    fun clearCaches() = StyleEngine.clearCaches()
+}
+===== app/src/main/java/com/iosoneui/icons/core/TileDrawable.kt =====
+package com.iosoneui.icons.core
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.content.res.Resources
+import com.iosoneui.icons.config.StylePalette
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Background layer for themed adaptive icons. It renders a frosted glass style
+ * tile with a soft vertical gradient, top sheen and a subtle inner rim. The
+ * enclosing AdaptiveIconDrawable clips the tile with the launcher's native
+ * mask, so the icon shape is never altered by this drawable.
+ */
+class TileDrawable(private val palette: StylePalette) : Drawable() {
+    private var selfAlpha: Int = 255
+    private var colorFilter: ColorFilter? = null
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        isDither = true
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        isDither = true
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+
+        val w = b.width().toFloat()
+        val h = b.height().toFloat()
+        val left = b.left.toFloat()
+        val top = b.top.toFloat()
+
+        // 1. Frosted base: vertical gradient (lighter at the top).
+        val topColor = scaled(palette.tileColorTop)
+        val bottomColor = scaled(palette.tileColor)
+        fillPaint.shader = LinearGradient(
+            left, top, left, b.bottom.toFloat(),
+            topColor, bottomColor, Shader.TileMode.CLAMP
+        )
+        fillPaint.colorFilter = colorFilter
+        canvas.drawRect(b, fillPaint)
+
+        // 2. Glass sheen on the upper part of the tile.
+        val highlight = scaled(palette.highlightColor)
+        if (Color.alpha(highlight) > 0) {
+            val sheenBottom = top + h * 0.46f
+            fillPaint.shader = LinearGradient(
+                left, top, left, sheenBottom,
+                highlight, Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(left, top, b.right.toFloat(), sheenBottom, fillPaint)
+        }
+        fillPaint.shader = null
+
+        // 3. Subtle rim, inset so the native adaptive mask can clip freely.
+        val rim = scaled(palette.rimColor)
+        if (Color.alpha(rim) > 0) {
+            val strokeWidth = max(1f, min(w, h) * 0.018f)
+            strokePaint.strokeWidth = strokeWidth
+            strokePaint.color = rim
+            strokePaint.colorFilter = colorFilter
+            val inset = strokeWidth * 1.25f
+            val radius = min(w, h) * 0.24f
+            canvas.drawRoundRect(
+                left + inset, top + inset, b.right - inset, b.bottom - inset,
+                radius, radius, strokePaint
+            )
+        }
+    }
+
+    private fun scaled(color: Int): Int {
+        val a = Color.alpha(color) * selfAlpha / 255
+        return (a shl 24) or (color and 0x00FFFFFF)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        selfAlpha = alpha.coerceIn(0, 255)
+        invalidateSelf()
+    }
+
+    override fun getAlpha(): Int = selfAlpha
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        this.colorFilter = colorFilter
+        fillPaint.colorFilter = colorFilter
+        strokePaint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    override fun getColorFilter(): ColorFilter? = colorFilter
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    override fun setBounds(left: Int, top: Int, right: Int, bottom: Int) {
+        if (left == bounds.left && top == bounds.top && right == bounds.right && bottom == bounds.bottom) return
+        super.setBounds(left, top, right, bottom)
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        invalidateSelf()
+    }
+
+    override fun getConstantState(): ConstantState = State(palette)
+
+    override fun mutate(): Drawable = this
+
+    private class State(private val palette: StylePalette) : ConstantState() {
+        override fun newDrawable(): Drawable = TileDrawable(palette)
+        override fun newDrawable(res: Resources?, theme: Resources.Theme?): Drawable = TileDrawable(palette)
+        override fun getChangingConfigurations(): Int = 0
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/core/ColorMatrices.kt =====
+package com.iosoneui.icons.core
+
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import com.iosoneui.icons.config.StyleMode
+import com.iosoneui.icons.config.StylePalette
+
+/**
+ * ColorMatrix builders used for original foreground artwork (Dark mode) and
+ * flat/legacy icons that cannot be re-shaped into adaptive layers.
+ */
+object ColorMatrices {
+    private const val LR = 0.213f
+    private const val LG = 0.715f
+    private const val LB = 0.072f
+
+    /** Subdued colors for Dark mode (#1C1C1E tile). */
+    fun subduedDark(): ColorMatrix {
+        val m = ColorMatrix()
+        m.setSaturation(0.34f)
+        val scale = ColorMatrix()
+        scale.setScale(0.86f, 0.87f, 0.90f, 1f)
+        m.postConcat(scale)
+        return m
+    }
+
+    /**
+     * Legacy/flat icon fallback: blends the original pixels with a monochrome
+     * luminance mapping of the palette glyph color. No alpha/bounds/size change.
+     */
+    fun legacyTint(palette: StylePalette): ColorMatrix {
+        val glyph = palette.glyphColor
+        val gr = Color.red(glyph) / 255f
+        val gg = Color.green(glyph) / 255f
+        val gb = Color.blue(glyph) / 255f
+
+        val strength = when (palette.mode) {
+            StyleMode.DARK -> 0.38f
+            StyleMode.CLEAR_LIGHT, StyleMode.CLEAR_DARK,
+            StyleMode.TINTED_LIGHT, StyleMode.TINTED_DARK,
+            StyleMode.FLUX -> 0.86f
+            StyleMode.DEFAULT -> 0f
+        }
+        // Base floor keeps dark artwork visible on both light and dark tiles.
+        val base = if (palette.darkStyle) 0.10f else 0.34f
+        val keep = 1f - strength
+        val lumaScale = strength * (1f - base)
+        val constant = strength * base * 255f
+
+        val r = floatArrayOf(
+            keep + gr * lumaScale * LR, gr * lumaScale * LG, gr * lumaScale * LB, 0f, gr * constant,
+            gg * lumaScale * LR, keep + gg * lumaScale * LG, gg * lumaScale * LB, 0f, gg * constant,
+            gb * lumaScale * LR, gb * lumaScale * LG, keep + gb * lumaScale * LB, 0f, gb * constant,
+            0f, 0f, 0f, 1f, 0f
+        )
+        return ColorMatrix(r)
+    }
+
+    /**
+     * Applies [matrix] to [pixels] in-place (non-premultiplied ARGB, alpha is
+     * preserved). This mirrors android.graphics.ColorMatrix semantics closely
+     * enough for bitmap fallbacks without allocating a Canvas.
+     */
+    fun applyToPixels(pixels: IntArray, matrix: ColorMatrix) {
+        val m = matrix.array
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val a = (c ushr 24) and 0xFF
+            if (a == 0) continue
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            val nr = clamp(m[0] * r + m[1] * g + m[2] * b + m[4])
+            val ng = clamp(m[5] * r + m[6] * g + m[7] * b + m[9])
+            val nb = clamp(m[10] * r + m[11] * g + m[12] * b + m[14])
+            pixels[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
+    }
+
+    /** Applies [matrix] to a single non-premultiplied ARGB color. */
+    fun transformColor(matrix: ColorMatrix, color: Int): Int {
+        val a = (color ushr 24) and 0xFF
+        if (a == 0) return 0
+        val m = matrix.array
+        val r = (color ushr 16) and 0xFF
+        val g = (color ushr 8) and 0xFF
+        val b = color and 0xFF
+        val nr = clamp(m[0] * r + m[1] * g + m[2] * b + m[4])
+        val ng = clamp(m[5] * r + m[6] * g + m[7] * b + m[9])
+        val nb = clamp(m[10] * r + m[11] * g + m[12] * b + m[14])
+        return (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+
+    private fun clamp(v: Float): Int = when {
+        v <= 0f -> 0
+        v >= 255f -> 255
+        else -> (v + 0.5f).toInt()
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/core/BitmapThemeRenderer.kt =====
+package com.iosoneui.icons.core
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import com.iosoneui.icons.config.StyleMode
+import com.iosoneui.icons.config.StylePalette
+import com.iosoneui.icons.config.StylePalettes
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Renders a styled bitmap of the exact same dimensions as the source.
+ * Used when a raw drawable was already rasterized before our drawable hooks
+ * could run (or when only a bitmap is available).
+ */
+object BitmapThemeRenderer {
+
+    fun render(raw: Bitmap, palette: StylePalette): Bitmap {
+        val width = raw.width
+        val height = raw.height
+        if (width <= 0 || height <= 0) return raw
+        val pixels = IntArray(width * height)
+        raw.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        var transparent = 0
+        for (p in pixels) if (((p ushr 24) and 0xFF) < 16) transparent++
+        val shaped = transparent.toFloat() / pixels.size > 0.03f
+
+        return when {
+            palette.mode == StyleMode.DARK -> {
+                if (shaped) renderDarkShaped(pixels, width, height) else renderFlatMatrix(pixels, width, height, palette)
+            }
+
+            palette.usesMonochromeGlyph && shaped -> renderGlassShaped(pixels, width, height, palette)
+            else -> renderFlatMatrix(pixels, width, height, palette)
+        }
+    }
+
+    private fun renderFlatMatrix(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        palette: StylePalette
+    ): Bitmap {
+        val out = pixels.copyOf()
+        val matrix = if (palette.mode == StyleMode.DARK) {
+            ColorMatrices.subduedDark()
+        } else {
+            ColorMatrices.legacyTint(palette)
+        }
+        ColorMatrices.applyToPixels(out, matrix)
+        return Bitmap.createBitmap(out, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Dark mode on a shaped raster: fill the native shape mask with the
+     * #1C1C1E tile and draw the subdued original artwork clipped to the
+     * extracted glyph silhouette.
+     */
+    private fun renderDarkShaped(pixels: IntArray, width: Int, height: Int): Bitmap {
+        val mask = SilhouetteExtractor.rasterMask(pixels, width, height)
+        var glyphPixels = 0
+        for (a in mask) if (a > 32) glyphPixels++
+        if (glyphPixels < pixels.size / 200) {
+            // Extraction failed; fall back to subdued original preserving shape.
+            return renderFlatMatrix(pixels, width, height, StylePalettes.resolve(
+                com.iosoneui.icons.config.ThemeConfig(mode = StyleMode.DARK)
+            ))
+        }
+        val matrix = ColorMatrices.subduedDark()
+        val subdued = IntArray(pixels.size)
+        for (i in pixels.indices) subdued[i] = ColorMatrices.transformColor(matrix, pixels[i])
+
+        val out = IntArray(pixels.size)
+        val top = 0xFF232327.toInt()
+        val bottom = 0xFF1C1C1E.toInt()
+        for (y in 0 until height) {
+            val t = if (height > 1) y.toFloat() / (height - 1) else 0f
+            val tile = blendRgb(top, bottom, t)
+            val row = y * width
+            for (x in 0 until width) {
+                val i = row + x
+                val shapeA = (pixels[i] ushr 24) and 0xFF
+                if (shapeA == 0) continue
+                val tileA = shapeA
+                val gA = mask[i]
+                if (gA == 0) {
+                    out[i] = (tileA shl 24) or tile
+                } else {
+                    val gRgb = subdued[i] and 0xFFFFFF
+                    out[i] = composite(tile, tileA, gRgb, gA)
+                }
+            }
+        }
+        return Bitmap.createBitmap(out, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Clear/Tinted/Flux on a shaped raster: frosted tile clipped to the native
+     * shape with a clean monochrome glyph on top.
+     */
+    private fun renderGlassShaped(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        palette: StylePalette
+    ): Bitmap {
+        val mask = SilhouetteExtractor.rasterMask(pixels, width, height)
+        val glyphRgb = palette.glyphColor and 0xFFFFFF
+        val tileAlpha = Color.alpha(palette.tileColor)
+        val topRgb = palette.tileColorTop and 0xFFFFFF
+        val bottomRgb = palette.tileColor and 0xFFFFFF
+
+        val out = IntArray(pixels.size)
+        for (y in 0 until height) {
+            val t = if (height > 1) y.toFloat() / (height - 1) else 0f
+            val tileRgb = blendRgb(topRgb, bottomRgb, t)
+            val row = y * width
+            for (x in 0 until width) {
+                val i = row + x
+                val shapeA = (pixels[i] ushr 24) and 0xFF
+                if (shapeA == 0) continue
+                val tileA = (shapeA * tileAlpha + 127) / 255
+                val gA = mask[i]
+                out[i] = if (gA == 0) {
+                    (tileA shl 24) or tileRgb
+                } else {
+                    composite(tileRgb, tileA, glyphRgb, gA)
+                }
+            }
+        }
+        return Bitmap.createBitmap(out, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun blendRgb(a: Int, b: Int, t: Float): Int {
+        val r = (Color.red(a) * (1f - t) + Color.red(b) * t).roundToInt()
+        val g = (Color.green(a) * (1f - t) + Color.green(b) * t).roundToInt()
+        val bl = (Color.blue(a) * (1f - t) + Color.blue(b) * t).roundToInt()
+        return (r shl 16) or (g shl 8) or bl
+    }
+
+    /** Source-over composite of a glyph color (alpha 0..255) over a tile color. */
+    private fun composite(tileRgb: Int, tileA: Int, glyphRgb: Int, glyphA: Int): Int {
+        if (glyphA <= 0) return (tileA shl 24) or tileRgb
+        if (tileA <= 0) return (glyphA shl 24) or glyphRgb
+        val ga = glyphA / 255f
+        val ta = (tileA / 255f) * (1f - ga)
+        val outA = ga + ta
+        if (outA <= 0f) return 0
+        val r = ((Color.red(glyphRgb) * ga + Color.red(tileRgb) * ta) / outA).roundToInt().coerceIn(0, 255)
+        val g = ((Color.green(glyphRgb) * ga + Color.green(tileRgb) * ta) / outA).roundToInt().coerceIn(0, 255)
+        val b = ((Color.blue(glyphRgb) * ga + Color.blue(tileRgb) * ta) / outA).roundToInt().coerceIn(0, 255)
+        val a = max(0, (outA * 255f).roundToInt().coerceIn(0, 255))
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/core/SilhouetteExtractor.kt =====
+package com.iosoneui.icons.core
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import com.iosoneui.icons.config.StylePalettes
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Extracts a clean monochrome glyph silhouette from adaptive icon layers.
+ *
+ * Strategy:
+ *  1. If the layer already has sparse alpha (normal foreground artwork), the
+ *     alpha channel itself is the silhouette.
+ *  2. If the layer is a solid blob (full-bleed bitmap/photo/background), the
+ *     dominant background color is estimated and pixels differing from it are
+ *     kept. A luminance-based Otsu-like fallback guarantees we never return a
+ *     solid rectangle.
+ */
+object SilhouetteExtractor {
+    const val RENDER_SIZE = 192
+
+    private const val ALPHA_VISIBLE = 16
+    private const val ALPHA_OPAQUE = 200
+
+    /** Hash of rendered pixels, used for cache keys. */
+    fun hashPixels(pixels: IntArray): Long {
+        var h = -3750763034362895579L // FNV-1a offset basis
+        for (p in pixels) {
+            h = h xor (p.toLong() and 0xFFFFFFFFL)
+            h *= 1099511628211L
+        }
+        return h
+    }
+
+    fun renderToPixels(drawable: Drawable?, context: Context?, size: Int = RENDER_SIZE): IntArray {
+        val w = size
+        val h = size
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (drawable != null) {
+            val canvas = Canvas(bitmap)
+            val clone = DrawableUtils.clone(drawable, context)
+            if (clone != null) {
+                clone.setBounds(0, 0, w, h)
+                clone.draw(canvas)
+            } else {
+                val old = Rect(drawable.bounds)
+                try {
+                    drawable.setBounds(0, 0, w, h)
+                    drawable.draw(canvas)
+                } finally {
+                    drawable.setBounds(old)
+                }
+            }
+        }
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        return pixels
+    }
+
+    /**
+     * Silhouette for an AdaptiveIconDrawable foreground layer (transparent
+     * canvas with the artwork on top).
+     */
+    fun foregroundMask(pixels: IntArray, width: Int, height: Int): IntArray {
+        val n = width * height
+        val alpha = IntArray(n)
+        var visible = 0
+        var opaque = 0
+        for (i in 0 until n) {
+            val a = (pixels[i] ushr 24) and 0xFF
+            alpha[i] = a
+            if (a > ALPHA_VISIBLE) visible++
+            if (a > ALPHA_OPAQUE) opaque++
+        }
+        if (visible == 0) return alpha
+        val coverage = opaque.toFloat() / n
+        // Normal foregrounds have sparse artwork or transparent margins.
+        if (coverage in 0.004f..0.60f) return alpha
+        val background = dominantColor(pixels, alpha, width, height, preferEdges = true)
+        return blobMask(pixels, alpha, width, height, background)
+    }
+
+    /**
+     * Silhouette for a fully rasterized icon bitmap (background + foreground
+     * already flattened inside the native mask).
+     */
+    fun rasterMask(pixels: IntArray, width: Int, height: Int): IntArray {
+        val n = width * height
+        val alpha = IntArray(n)
+        var visible = 0
+        var opaque = 0
+        for (i in 0 until n) {
+            val a = (pixels[i] ushr 24) and 0xFF
+            alpha[i] = a
+            if (a > ALPHA_VISIBLE) visible++
+            if (a > ALPHA_OPAQUE) opaque++
+        }
+        if (visible == 0) return alpha
+        val coverage = opaque.toFloat() / n
+        // A glyph-only raster (e.g. rasterized themed icon) can use alpha directly.
+        if (coverage < 0.42f) return alpha
+        val background = dominantColor(pixels, alpha, width, height, preferEdges = false)
+        return blobMask(pixels, alpha, width, height, background)
+    }
+
+    private fun blobMask(
+        pixels: IntArray,
+        alpha: IntArray,
+        width: Int,
+        height: Int,
+        background: Int
+    ): IntArray {
+        val n = width * height
+        val mask = IntArray(n)
+        val bgLuma = StylePalettes.relativeLuminance(background)
+        var visible = 0
+        var kept = 0
+        for (i in 0 until n) {
+            val a = alpha[i]
+            if (a <= ALPHA_VISIBLE) continue
+            visible++
+            val p = pixels[i]
+            val dist = StylePalettes.colorDistance(p, background)
+            val lumaDiff = abs(StylePalettes.relativeLuminance(p) - bgLuma)
+            val score = max(dist, lumaDiff * 1.15f)
+            val f = smoothstep(0.10f, 0.26f, score)
+            val ma = (a * f + 0.5f).toInt().coerceIn(0, 255)
+            mask[i] = ma
+            if (ma > 64) kept++
+        }
+        if (visible == 0) return mask
+        val coverage = kept.toFloat() / visible
+        if (coverage in 0.012f..0.80f) return mask
+        return lumaFallbackMask(pixels, alpha, width, height)
+    }
+
+    /**
+     * Last-resort silhouette: split by luminance around the mean and keep the
+     * minority side, which avoids returning a solid rectangle for busy images.
+     */
+    private fun lumaFallbackMask(
+        pixels: IntArray,
+        alpha: IntArray,
+        width: Int,
+        height: Int
+    ): IntArray {
+        val n = width * height
+        val luma = FloatArray(n)
+        var visible = 0
+        var sum = 0f
+        for (i in 0 until n) {
+            if (alpha[i] > ALPHA_VISIBLE) {
+                val l = StylePalettes.relativeLuminance(pixels[i])
+                luma[i] = l
+                sum += l
+                visible++
+            }
+        }
+        val mask = IntArray(n)
+        if (visible == 0) return mask
+        val mean = sum / visible
+        var variance = 0f
+        for (i in 0 until n) {
+            if (alpha[i] > ALPHA_VISIBLE) {
+                val d = luma[i] - mean
+                variance += d * d
+            }
+        }
+        val std = sqrt(variance / visible)
+        val threshold = max(0.09f, 0.72f * std)
+
+        var brighter = 0
+        var darker = 0
+        for (i in 0 until n) {
+            if (alpha[i] <= ALPHA_VISIBLE) continue
+            val d = luma[i] - mean
+            if (d > threshold) brighter++
+            if (d < -threshold) darker++
+        }
+        val wantBrighter = brighter in 1 until darker
+        val wantDarker = darker in 1 until brighter
+        val combinedUse = (brighter + darker) == 0
+
+        var kept = 0
+        for (i in 0 until n) {
+            val a = alpha[i]
+            if (a <= ALPHA_VISIBLE) continue
+            val d = luma[i] - mean
+            val keep = when {
+                combinedUse -> abs(d) > max(0.05f, 0.35f * std)
+                wantBrighter -> d > threshold
+                wantDarker -> d < -threshold
+                else -> if (brighter <= darker) d > threshold else d < -threshold
+            }
+            if (keep) {
+                mask[i] = a
+                kept++
+            }
+        }
+        val coverage = kept.toFloat() / visible
+        if (coverage > 0.85f) {
+            // Extremely flat/low-contrast image: keep a thin diagonal-free
+            // highlight band (top half luminance split) instead of a solid blob.
+            val sortedThreshold = medianLuma(luma, alpha, n)
+            var altKept = 0
+            for (i in 0 until n) {
+                mask[i] = 0
+            }
+            for (i in 0 until n) {
+                val a = alpha[i]
+                if (a <= ALPHA_VISIBLE) continue
+                val keep = if (brighter <= darker) luma[i] > sortedThreshold else luma[i] < sortedThreshold
+                if (keep) {
+                    mask[i] = a
+                    altKept++
+                }
+            }
+            if (altKept == 0 || altKept.toFloat() / visible > 0.88f) {
+                // Give up on foreground extraction for a near-uniform blob:
+                // draw a subtle inner glyph using alpha edges only.
+                for (i in 0 until n) mask[i] = 0
+                for (y in 0 until height) {
+                    for (x in 0 until width) {
+                        val i = y * width + x
+                        if (alpha[i] <= ALPHA_VISIBLE) continue
+                        val border = x < width / 4 || x >= width * 3 / 4 ||
+                            y < height / 4 || y >= height * 3 / 4
+                        if (!border) mask[i] = (alpha[i] * 0.9f).toInt()
+                    }
+                }
+            }
+        }
+        return mask
+    }
+
+    private fun medianLuma(luma: FloatArray, alpha: IntArray, n: Int): Float {
+        val values = ArrayList<Float>(n / 2)
+        for (i in 0 until n) if (alpha[i] > ALPHA_VISIBLE) values.add(luma[i])
+        if (values.isEmpty()) return 0.5f
+        values.sort()
+        return values[values.size / 2]
+    }
+
+    /**
+     * Estimates the dominant background color of the artwork.
+     * When [preferEdges] is true (foreground layer) the outer canvas band is
+     * sampled first, because the background of a full-bleed foreground usually
+     * extends to the canvas edges.
+     */
+    private fun dominantColor(
+        pixels: IntArray,
+        alpha: IntArray,
+        width: Int,
+        height: Int,
+        preferEdges: Boolean
+    ): Int {
+        if (preferEdges) {
+            val band = max(4, min(width, height) * 10 / 100)
+            val edge = dominantInRegion(pixels, alpha, width, height) { x, y ->
+                x < band || y < band || x >= width - band || y >= height - band
+            }
+            if (edge.first > 0) return edge.second
+        }
+        val all = dominantInRegion(pixels, alpha, width, height) { _, _ -> true }
+        return if (all.first > 0) all.second else Color.BLACK
+    }
+
+    private fun dominantInRegion(
+        pixels: IntArray,
+        alpha: IntArray,
+        width: Int,
+        height: Int,
+        region: (Int, Int) -> Boolean
+    ): Pair<Int, Int> {
+        val bins = IntArray(4096)
+        var total = 0
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (!region(x, y)) continue
+                val i = row + x
+                if (alpha[i] <= ALPHA_OPAQUE) continue
+                val p = pixels[i]
+                val key = (((p shr 20) and 0xF) shl 8) or (((p shr 12) and 0xF) shl 4) or ((p shr 4) and 0xF)
+                bins[key]++
+                total++
+            }
+        }
+        if (total == 0) return 0 to Color.BLACK
+        var best = 0
+        var bestCount = 0
+        for (b in bins.indices) {
+            if (bins[b] > bestCount) {
+                bestCount = bins[b]
+                best = b
+            }
+        }
+        var r = 0L
+        var g = 0L
+        var bSum = 0L
+        var count = 0
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (!region(x, y)) continue
+                val i = row + x
+                if (alpha[i] <= ALPHA_OPAQUE) continue
+                val p = pixels[i]
+                val key = (((p shr 20) and 0xF) shl 8) or (((p shr 12) and 0xF) shl 4) or ((p shr 4) and 0xF)
+                if (key == best) {
+                    r += Color.red(p)
+                    g += Color.green(p)
+                    bSum += Color.blue(p)
+                    count++
+                }
+            }
+        }
+        if (count == 0) return 0 to Color.BLACK
+        val color = Color.rgb((r / count).toInt(), (g / count).toInt(), (bSum / count).toInt())
+        return count to color
+    }
+
+    fun tintMask(mask: IntArray, width: Int, height: Int, color: Int): Bitmap {
+        val rgb = color and 0x00FFFFFF
+        val out = IntArray(width * height)
+        for (i in out.indices) {
+            val a = mask[i]
+            if (a > 0) out[i] = (a shl 24) or rgb
+        }
+        return Bitmap.createBitmap(out, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        if (edge1 <= edge0) return if (x >= edge1) 1f else 0f
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/core/StyleEngine.kt =====
+package com.iosoneui.icons.core
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
+import android.util.LruCache
+import com.iosoneui.icons.config.StyleMode
+import com.iosoneui.icons.config.StylePalette
+import com.iosoneui.icons.config.StylePalettes
+import com.iosoneui.icons.config.ThemeConfig
+import java.lang.reflect.Method
+import kotlin.math.max
+
+/**
+ * Central styling engine.
+ *
+ * AdaptiveIconDrawable:
+ *   - keeps the native adaptive mask (the launcher clips our new
+ *     AdaptiveIconDrawable exactly like the original);
+ *   - replaces the background with a frosted [TileDrawable];
+ *   - uses the API 33 monochrome layer when available, otherwise extracts a
+ *     clean silhouette from the foreground;
+ *   - Dark mode keeps the original foreground with a subdued ColorMatrix.
+ *
+ * Wrappers (badges, insets, scales): styled recursively while preserving the
+ * wrapper itself, so badges stay on top of the themed icon.
+ *
+ * Legacy/flat drawables: wrapped in [LegacyTintDrawable] (ColorMatrix fallback)
+ * without touching bounds or intrinsic size.
+ */
+object StyleEngine {
+    private const val BITMAP_CACHE_KB = 8 * 1024
+    private const val SILHOUETTE_CACHE_KB = 6 * 1024
+
+    private val silhouetteCache = object : LruCache<String, Bitmap>(SILHOUETTE_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+
+    private val bitmapCache = object : LruCache<String, Bitmap>(BITMAP_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+
+    fun clearCaches() {
+        silhouetteCache.evictAll()
+        bitmapCache.evictAll()
+        WallpaperTone.invalidate()
+    }
+
+    fun resolvePalette(context: Context?, config: ThemeConfig): StylePalette {
+        return if (config.mode == StyleMode.FLUX) {
+            val state = WallpaperTone.state(context)
+            StylePalettes.resolve(
+                config,
+                fluxDarkForWallpaper = state.fluxDark,
+                wallpaperColor = state.primaryColor
+            )
+        } else {
+            StylePalettes.resolve(config)
+        }
+    }
+
+    fun styleDrawable(
+        context: Context?,
+        source: Drawable,
+        componentKey: String,
+        config: ThemeConfig
+    ): Drawable {
+        val mark = Markers.drawableMark(source)
+        if (mark != null) {
+            if (mark.styleHash == config.styleHash) return source
+            val original = mark.original
+            if (config.isDefault) return original ?: source
+            return styleUnmarked(context, original ?: source, componentKey, config)
+        }
+        if (config.isDefault) return source
+        return styleUnmarked(context, source, componentKey, config)
+    }
+
+    private fun styleUnmarked(
+        context: Context?,
+        source: Drawable,
+        componentKey: String,
+        config: ThemeConfig
+    ): Drawable {
+        val palette = resolvePalette(context, config)
+
+        // 1. Wrappers (badges / insets / scale / rotate): restyle the child and
+        //    keep the wrapper so the badge stays intact.
+        if (source !is LegacyTintDrawable) {
+            val inner = getWrappedDrawable(source)
+            if (inner != null) {
+                val styledInner = styleDrawable(context, inner, componentKey, config)
+                if (styledInner === inner) return source
+                val wrapped = wrapWithStyledChild(source, styledInner, context)
+                if (wrapped != null) {
+                    Markers.markDrawable(wrapped, source, config.styleHash, componentKey)
+                    return wrapped
+                }
+                // Could not mutate the wrapper: fall through to flat styling
+                // so the icon is still themed (even if the badge is baked in).
+            }
+        }
+
+        // 2. Adaptive icon.
+        if (source is AdaptiveIconDrawable) {
+            return styleAdaptive(context, source, componentKey, config, palette)
+        }
+
+        // 3. BitmapDrawable holding an already themed bitmap.
+        if (source is BitmapDrawable) {
+            val bmp = source.bitmap
+            if (bmp != null) {
+                val bm = Markers.bitmapMark(bmp)
+                if (bm?.styleHash == config.styleHash) return source
+            }
+        }
+
+        // 4. Legacy/flat drawable: ColorMatrix wrapper, bounds/size untouched.
+        val clone = DrawableUtils.clone(source, context)
+        val inner = clone ?: source
+        val legacy = LegacyTintDrawable(inner, palette)
+        DrawableUtils.applyBounds(legacy, source)
+        legacy.alpha = source.alpha
+        Markers.markDrawable(legacy, source, config.styleHash, componentKey)
+        return legacy
+    }
+
+    private fun styleAdaptive(
+        context: Context?,
+        source: AdaptiveIconDrawable,
+        componentKey: String,
+        config: ThemeConfig,
+        palette: StylePalette
+    ): Drawable {
+        val originalForeground = source.foreground
+        val originalMonochrome = try {
+            source.monochrome
+        } catch (_: Throwable) {
+            null
+        }
+        val tile = TileDrawable(palette)
+
+        val foregroundOut: Drawable
+        var monochromeOut: Drawable? = null
+
+        if (palette.usesMonochromeGlyph) {
+            val monoClone = DrawableUtils.clone(originalMonochrome, context)
+            if (monoClone != null) {
+                // Tinted copy drives the visible foreground.
+                val visibleMono = DrawableUtils.clone(originalMonochrome, context) ?: monoClone
+                foregroundOut = tintGlyph(visibleMono, palette.glyphColor)
+                // Untinted clone kept as the API 33 monochrome layer.
+                monochromeOut = DrawableUtils.clone(originalMonochrome, context)
+            } else {
+                val silhouette = buildSilhouetteDrawable(context, originalForeground, palette.glyphColor)
+                foregroundOut = silhouette ?: buildFallbackForeground(context, originalForeground, palette)
+                monochromeOut = originalMonochrome?.let { DrawableUtils.clone(it, context) }
+            }
+        } else {
+            // Dark mode: subdued original foreground on the #1C1C1E tile.
+            val fgClone = DrawableUtils.clone(originalForeground, context)
+            if (fgClone != null) {
+                fgClone.mutate()
+                fgClone.colorFilter = android.graphics.ColorMatrixColorFilter(ColorMatrices.subduedDark())
+                foregroundOut = fgClone
+            } else if (originalForeground != null) {
+                val fallbackPalette = StylePalettes.resolve(ThemeConfig(mode = StyleMode.DARK))
+                foregroundOut = LegacyTintDrawable(originalForeground, fallbackPalette)
+            } else {
+                foregroundOut = ColorDrawable(Color.TRANSPARENT)
+            }
+            monochromeOut = originalMonochrome?.let { DrawableUtils.clone(it, context) }
+        }
+
+        val themed = try {
+            if (monochromeOut != null) {
+                AdaptiveIconDrawable(tile, foregroundOut, monochromeOut)
+            } else {
+                AdaptiveIconDrawable(tile, foregroundOut)
+            }
+        } catch (_: Throwable) {
+            AdaptiveIconDrawable(tile, foregroundOut)
+        }
+
+        val b = source.bounds
+        themed.setBounds(b.left, b.top, b.right, b.bottom)
+        themed.alpha = source.alpha
+        Markers.markDrawable(themed, source, config.styleHash, componentKey)
+        return themed
+    }
+
+    private fun tintGlyph(drawable: Drawable, color: Int): Drawable {
+        drawable.mutate()
+        drawable.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        return drawable
+    }
+
+    /**
+     * Builds a monochrome glyph drawable from the foreground's extracted
+     * silhouette. Returns null when nothing usable could be extracted.
+     */
+    private fun buildSilhouetteDrawable(
+        context: Context?,
+        foreground: Drawable?,
+        glyphColor: Int
+    ): Drawable? {
+        if (foreground == null) return null
+        return try {
+            val size = SilhouetteExtractor.RENDER_SIZE
+            val pixels = SilhouetteExtractor.renderToPixels(foreground, context, size)
+            val hash = SilhouetteExtractor.hashPixels(pixels)
+            val cacheKey = "$hash|$size|$glyphColor"
+            silhouetteCache.get(cacheKey)?.let { return bitmapDrawable(it, context) }
+
+            val mask = SilhouetteExtractor.foregroundMask(pixels, size, size)
+            var kept = 0
+            for (a in mask) if (a > 32) kept++
+            if (kept < 8) return null
+
+            val bitmap = SilhouetteExtractor.tintMask(mask, size, size, glyphColor)
+            silhouetteCache.put(cacheKey, bitmap)
+            bitmapDrawable(bitmap, context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun buildFallbackForeground(
+        context: Context?,
+        originalForeground: Drawable?,
+        palette: StylePalette
+    ): Drawable {
+        val clone = DrawableUtils.clone(originalForeground, context)
+        if (clone != null) {
+            // No clean silhouette could be extracted: use a subdued/glyph-tinted
+            // version of the foreground rather than a solid blob.
+            clone.mutate()
+            clone.colorFilter = android.graphics.ColorMatrixColorFilter(ColorMatrices.legacyTint(palette))
+            return clone
+        }
+        return ColorDrawable(Color.TRANSPARENT)
+    }
+
+    private fun bitmapDrawable(bitmap: Bitmap, context: Context?): BitmapDrawable {
+        return if (context != null) {
+            BitmapDrawable(context.resources, bitmap)
+        } else {
+            BitmapDrawable(bitmap)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Bitmap fallback
+    // ---------------------------------------------------------------------
+
+    fun styleBitmap(
+        context: Context?,
+        source: Bitmap,
+        componentKey: String,
+        config: ThemeConfig
+    ): Bitmap {
+        val mark = Markers.bitmapMark(source)
+        if (mark != null && mark.styleHash == config.styleHash) return source
+        if (config.isDefault) return mark?.original ?: source
+
+        var raw = source
+        var rawMark = mark
+        if (rawMark != null) {
+            raw = rawMark.original ?: source
+            rawMark = Markers.bitmapMark(raw)
+        }
+        // Unwrap at most a couple of layers of previously styled bitmaps.
+        var guard = 0
+        while (rawMark != null && guard++ < 4) {
+            if (rawMark.styleHash == config.styleHash) return raw
+            val next = rawMark.original ?: break
+            raw = next
+            rawMark = Markers.bitmapMark(raw)
+        }
+        if (raw.width <= 0 || raw.height <= 0) return source
+
+        val palette = resolvePalette(context, config)
+        val pixels = IntArray(raw.width * raw.height)
+        raw.getPixels(pixels, 0, raw.width, 0, 0, raw.width, raw.height)
+        val contentHash = SilhouetteExtractor.hashPixels(pixels)
+        val cacheKey = "$contentHash:${raw.width}x${raw.height}:${config.styleHash}"
+
+        val cached = bitmapCache.get(cacheKey)
+        if (cached != null) {
+            Markers.markBitmap(cached, raw, config.styleHash)
+            return cached
+        }
+
+        val styled = try {
+            BitmapThemeRenderer.render(raw, palette)
+        } catch (_: Throwable) {
+            return source
+        }
+        if (styled === raw) return source
+        Markers.markBitmap(styled, raw, config.styleHash)
+        bitmapCache.put(cacheKey, styled)
+        return styled
+    }
+
+    // ---------------------------------------------------------------------
+    // Wrapper helpers
+    // ---------------------------------------------------------------------
+
+    private fun getWrappedDrawable(drawable: Drawable): Drawable? {
+        if (drawable is DrawableWrapper) {
+            return drawable.drawable?.takeIf { it !== drawable }
+        }
+        val name = drawable.javaClass.name
+        // Only inspect foreign wrappers heuristically to avoid stealing
+        // children from unrelated drawables.
+        val looksLikeWrapper = name.startsWith("androidx.core.graphics.drawable") ||
+            name.contains("Wrapper", ignoreCase = true) ||
+            name.contains("Badge", ignoreCase = true) ||
+            name.contains("Decorated", ignoreCase = true)
+        if (!looksLikeWrapper) return null
+        val getter = findNoArgMethod(drawable.javaClass, "getWrappedDrawable")
+            ?: findNoArgMethod(drawable.javaClass, "getDrawable")
+            ?: return null
+        return try {
+            (getter.invoke(drawable) as? Drawable)?.takeIf { it !== drawable }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun wrapWithStyledChild(
+        source: Drawable,
+        styledInner: Drawable,
+        context: Context?
+    ): Drawable? {
+        val bounds = Rect(source.bounds)
+        val alpha = source.alpha
+        val copy = DrawableUtils.clone(source, context)
+        if (copy != null && copy !== styledInner) {
+            if (setWrappedDrawable(copy, styledInner)) {
+                copy.setBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                copy.alpha = alpha
+                return copy
+            }
+        }
+        // Fallback: mutate the original wrapper in place (badge preserved).
+        if (setWrappedDrawable(source, styledInner)) {
+            source.setBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            return source
+        }
+        return null
+    }
+
+    private fun setWrappedDrawable(target: Drawable, newInner: Drawable): Boolean {
+        if (target is DrawableWrapper) {
+            try {
+                target.setDrawable(newInner)
+                return target.drawable === newInner
+            } catch (_: Throwable) {
+                // Try reflection below.
+            }
+        }
+        for (methodName in arrayOf("setWrappedDrawable", "setDrawable")) {
+            try {
+                val method: Method = findOneArgDrawableMethod(target.javaClass, methodName)
+                method.invoke(target, newInner)
+                return true
+            } catch (_: Throwable) {
+                // Try next candidate.
+            }
+        }
+        return false
+    }
+
+    private fun findNoArgMethod(clazz: Class<*>, name: String): Method? {
+        return try {
+            val m = clazz.getMethod(name)
+            m.isAccessible = true
+            m
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun findOneArgDrawableMethod(clazz: Class<*>, name: String): Method {
+        return try {
+            val m = clazz.getMethod(name, Drawable::class.java)
+            m.isAccessible = true
+            m
+        } catch (_: Throwable) {
+            val m = clazz.getDeclaredMethod(name, Drawable::class.java)
+            m.isAccessible = true
+            m
+        }
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/live/LiveIconRenderer.kt =====
+package com.iosoneui.icons.live
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.util.LruCache
+import com.iosoneui.icons.config.StylePalette
+import com.iosoneui.icons.config.StylePalettes
+import com.iosoneui.icons.config.ThemeConfig
+import com.iosoneui.icons.core.SilhouetteExtractor
+import com.iosoneui.icons.core.TileDrawable
+import java.time.LocalDateTime
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Renders themed, real-time Clock and Calendar live icons.
+ *
+ * The base bitmap from LiveIconManager is used only as the native shape alpha
+ * mask (so One UI's mask/inset/padding are preserved exactly). The tile is our
+ * frosted [TileDrawable]; the clock/calendar face is drawn on top in the
+ * palette's glyph / accent colors.
+ */
+object LiveIconRenderer {
+    enum class Kind { CLOCK, CALENDAR }
+
+    private const val BG_CACHE_KB = 8 * 1024
+    private const val FACE_CACHE_KB = 4 * 1024
+
+    private val backgroundCache = object : LruCache<String, Bitmap>(BG_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+    private val faceCache = object : LruCache<String, Bitmap>(FACE_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+
+    fun clearCaches() {
+        backgroundCache.evictAll()
+        faceCache.evictAll()
+    }
+
+    fun render(
+        base: Bitmap,
+        kind: Kind,
+        now: LocalDateTime,
+        config: ThemeConfig,
+        palette: StylePalette
+    ): Bitmap? {
+        if (base.width <= 0 || base.height <= 0) return null
+        return try {
+            val w = base.width
+            val h = base.height
+            val maskHash = alphaHash(base)
+            val accent = secondHandColor(palette, config)
+            val bgKey = "$maskHash:${w}x$h:${palette.mode.id}:${palette.tileColor}:${palette.tileColorTop}:" +
+                "${palette.rimColor}:${palette.highlightColor}:${palette.glyphColor}"
+            val faceLabel = when (kind) {
+                Kind.CLOCK -> if (config.secondHand) {
+                    "c:${now.year}-${now.monthValue}-${now.dayOfMonth}-${now.hour}-${now.minute}-${now.second}"
+                } else {
+                    "c:${now.year}-${now.monthValue}-${now.dayOfMonth}-${now.hour}-${now.minute}"
+                }
+                Kind.CALENDAR -> "d:${now.toLocalDate()}:${Locale.getDefault()}"
+            }
+            val faceKey = "$bgKey|$faceLabel|$accent"
+            faceCache.get(faceKey)?.let { return it }
+
+            val background = backgroundCache.get(bgKey) ?: buildBackground(base, bgKey, palette).also {
+                backgroundCache.put(bgKey, it)
+            }
+            val out = background.copy(Bitmap.Config.ARGB_8888, true) ?: return null
+            val canvas = Canvas(out)
+            when (kind) {
+                Kind.CLOCK -> drawClock(canvas, w, h, palette, config, now, accent)
+                Kind.CALENDAR -> drawCalendar(canvas, w, h, palette, config, now, accent)
+            }
+            faceCache.put(faceKey, out)
+            out
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun alphaHash(bitmap: Bitmap): Long {
+        val normalized = normalizedMaskPixels(bitmap)
+        return SilhouetteExtractor.hashPixels(normalized)
+    }
+
+    /**
+     * Extracts the native shape mask from the base bitmap's alpha channel.
+     * The base may be a previously themed raster whose interior alpha equals
+     * the glass opacity; normalize by the maximum alpha so the native mask is
+     * always fully opaque and only its geometry/antialiasing is preserved.
+     */
+    private fun normalizedMaskPixels(bitmap: Bitmap): IntArray {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        var maxAlpha = 0
+        for (p in pixels) {
+            val a = (p ushr 24) and 0xFF
+            if (a > maxAlpha) maxAlpha = a
+        }
+        if (maxAlpha <= 0) {
+            for (i in pixels.indices) pixels[i] = 0
+            return pixels
+        }
+        val scale = 255f / maxAlpha
+        for (i in pixels.indices) {
+            val a = (pixels[i] ushr 24) and 0xFF
+            val na = if (a == 0) 0 else (a * scale + 0.5f).toInt().coerceIn(0, 255)
+            pixels[i] = na shl 24
+        }
+        return pixels
+    }
+
+    private fun buildBackground(base: Bitmap, key: String, palette: StylePalette): Bitmap {
+        val w = base.width
+        val h = base.height
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val tile = TileDrawable(palette)
+        tile.setBounds(0, 0, w, h)
+        tile.draw(canvas)
+        // Clip the tile to the native icon shape carried by the base bitmap's
+        // normalized alpha channel.
+        val mask = Bitmap.createBitmap(
+            normalizedMaskPixels(base), w, h, Bitmap.Config.ARGB_8888
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        canvas.drawBitmap(mask, Rect(0, 0, w, h), Rect(0, 0, w, h), paint)
+        paint.xfermode = null
+        mask.recycle()
+        return out
+    }
+
+    private fun secondHandColor(palette: StylePalette, config: ThemeConfig): Int {
+        val accent = config.tintColor
+        return if (palette.darkStyle) {
+            if (StylePalettes.relativeLuminance(accent) < 0.28f) {
+                StylePalettes.lighten(accent, 0.48f)
+            } else {
+                accent
+            }
+        } else {
+            StylePalettes.darken(accent, 0.10f)
+        }
+    }
+
+    private fun drawClock(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        palette: StylePalette,
+        config: ThemeConfig,
+        now: LocalDateTime,
+        accent: Int
+    ) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val unit = min(width, height).toFloat()
+        val glyph = palette.glyphColor
+
+        val ringRadius = unit * 0.285f
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = unit * 0.042f
+            strokeCap = Paint.Cap.ROUND
+            color = glyph
+        }
+        canvas.drawCircle(cx, cy, ringRadius, ringPaint)
+
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = glyph
+        }
+        for (i in 0 until 12) {
+            val angle = Math.toRadians((i * 30.0) - 90.0)
+            val r = ringRadius * 0.79f
+            val px = cx + cos(angle).toFloat() * r
+            val py = cy + sin(angle).toFloat() * r
+            val major = i % 3 == 0
+            canvas.drawCircle(px, py, unit * (if (major) 0.0135f else 0.0075f), dotPaint)
+        }
+
+        val second = now.second
+        val minuteFloat = now.minute + second / 60f
+        val hourFloat = (now.hour % 12) + minuteFloat / 60f
+
+        val handPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            color = glyph
+        }
+
+        // Hour hand
+        val hourAngle = Math.toRadians((hourFloat * 30f - 90f).toDouble())
+        val hourLen = ringRadius * 0.52f
+        handPaint.strokeWidth = unit * 0.038f
+        canvas.drawLine(
+            cx - cos(hourAngle).toFloat() * unit * 0.018f,
+            cy - sin(hourAngle).toFloat() * unit * 0.018f,
+            cx + cos(hourAngle).toFloat() * hourLen,
+            cy + sin(hourAngle).toFloat() * hourLen,
+            handPaint
+        )
+
+        // Minute hand
+        val minuteAngle = Math.toRadians((minuteFloat * 6f - 90f).toDouble())
+        val minuteLen = ringRadius * 0.75f
+        handPaint.strokeWidth = unit * 0.028f
+        canvas.drawLine(
+            cx - cos(minuteAngle).toFloat() * unit * 0.018f,
+            cy - sin(minuteAngle).toFloat() * unit * 0.018f,
+            cx + cos(minuteAngle).toFloat() * minuteLen,
+            cy + sin(minuteAngle).toFloat() * minuteLen,
+            handPaint
+        )
+
+        // Optional second hand
+        if (config.secondHand) {
+            val secondAngle = Math.toRadians((second * 6f - 90f).toDouble())
+            val secondLen = ringRadius * 0.88f
+            val secPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                color = accent
+                strokeWidth = unit * 0.014f
+            }
+            canvas.drawLine(
+                cx - cos(secondAngle).toFloat() * unit * 0.05f,
+                cy - sin(secondAngle).toFloat() * unit * 0.05f,
+                cx + cos(secondAngle).toFloat() * secondLen,
+                cy + sin(secondAngle).toFloat() * secondLen,
+                secPaint
+            )
+        }
+
+        // Center cap
+        val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = glyph
+        }
+        canvas.drawCircle(cx, cy, unit * 0.027f, capPaint)
+        val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accent
+        }
+        canvas.drawCircle(cx, cy, unit * 0.011f, pinPaint)
+    }
+
+    private fun drawCalendar(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        palette: StylePalette,
+        config: ThemeConfig,
+        now: LocalDateTime,
+        accent: Int
+    ) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val unit = min(width, height).toFloat()
+        val locale = Locale.getDefault()
+        val weekday = now.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)
+            .trimEnd('.', ' ')
+            .uppercase(locale)
+        val day = now.dayOfMonth.toString()
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        // Weekday label in the accent hue.
+        textPaint.color = accent
+        textPaint.textSize = unit * 0.105f
+        textPaint.letterSpacing = 0.04f
+        val weekCenterY = cy - unit * 0.140f
+        val weekMaxWidth = unit * 0.58f
+        val weekWidth = textPaint.measureText(weekday)
+        if (weekWidth > weekMaxWidth && weekWidth > 0f) {
+            textPaint.textSize *= weekMaxWidth / weekWidth
+        }
+        val weekFm = textPaint.fontMetrics
+        canvas.drawText(weekday, cx, weekCenterY - (weekFm.ascent + weekFm.descent) / 2f, textPaint)
+
+        // Day number in the main glyph color.
+        textPaint.color = palette.glyphColor
+        textPaint.letterSpacing = 0f
+        textPaint.textSize = unit * 0.40f
+        val dayMaxWidth = unit * 0.58f
+        val dayWidth = textPaint.measureText(day)
+        if (dayWidth > dayMaxWidth && dayWidth > 0f) {
+            textPaint.textSize *= dayMaxWidth / dayWidth
+        }
+        val dayFm = textPaint.fontMetrics
+        val dayCenterY = cy + unit * 0.09f
+        canvas.drawText(day, cx, dayCenterY - (dayFm.ascent + dayFm.descent) / 2f, textPaint)
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/hooks/HoneySpaceHooks.kt =====
+package com.iosoneui.icons.hooks
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherActivityInfo
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
+import com.iosoneui.icons.config.HookProfile
+import com.iosoneui.icons.core.IconStyler
+import com.iosoneui.icons.core.Markers
+import com.iosoneui.icons.core.RemoteConfig
+import com.iosoneui.icons.live.LiveIconController
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import java.lang.reflect.Constructor
+import java.lang.reflect.Method
+
+/**
+ * Static (non-live) icon theming hooks inside com.sec.android.app.launcher:
+ *
+ *  - `l1` (IconSource) constructor capture + getAppIconAndLabel bitmap fallback
+ *  - `f6.d0` in-memory icon cache capture + x/G bitmap fallbacks
+ *  - `LauncherActivityInfoWrapper.semGetBadgedIconForIconTray`
+ *  - `SemWrapperKt.semGetApplicationIconForIconTray`
+ *  - `LauncherActivityInfo.getBadgedIcon(int)` fallback
+ *  - `androidx.core.graphics.drawable.DrawableKt.toBitmap` raster markers
+ *  - `PackageEventOperator` package lifecycle hooks
+ */
+object HoneySpaceHooks {
+    private const val TAG = "HoneySpaceHooks"
+
+    fun install(cl: ClassLoader, profile: HookProfile) {
+        RemoteConfig.addListener { newSnapshot, oldSnapshot ->
+            HookRuntime.log(
+                "$TAG config changed: ${oldSnapshot.config.mode.id} -> ${newSnapshot.config.mode.id} " +
+                    "hash=${newSnapshot.styleHash.take(12)} flush=${newSnapshot.flushToken}"
+            )
+            IconStyler.clearCaches()
+            LiveIconController.onConfigChanged(oldSnapshot.config, newSnapshot.config)
+            if (oldSnapshot.styleHash != newSnapshot.styleHash ||
+                oldSnapshot.flushToken != newSnapshot.flushToken
+            ) {
+                IconCacheInvalidator.flush(
+                    "ios-oneui:config:${newSnapshot.styleHash.take(12)}",
+                    bypassThrottle = true
+                )
+                LiveIconController.onCachesFlushed()
+            }
+        }
+
+        hookIconSource(cl, profile)
+        hookDrawableSources(cl, profile)
+        hookToBitmap()
+        hookPackageEvents(cl, profile)
+    }
+
+    // ---------------------------------------------------------------------
+    // IconSource (l1) / f6.d0
+    // ---------------------------------------------------------------------
+
+    private fun hookIconSource(cl: ClassLoader, profile: HookProfile) {
+        val l1Class = HookRuntime.targetClass(profile.iconSourceClass)
+        val cacheClass = HookRuntime.targetClass(profile.iconCacheClass)
+        if (l1Class != null) {
+            val ctor = findConstructor(l1Class) { ctor ->
+                ctor.parameterTypes.size == 1 &&
+                    ctor.parameterTypes[0].name == profile.iconCacheClass
+            }
+            if (ctor != null) {
+                try {
+                    XposedBridge.hookMethod(ctor, object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            try {
+                                val source = param.thisObject
+                                IconCacheInvalidator.attachIconSource(source)
+                                val cache = param.args.getOrNull(0)
+                                if (cache != null) {
+                                    IconCacheInvalidator.attachIconCache(cache)
+                                    val ctx = try {
+                                        XposedHelpers.getObjectField(cache, "f9056a") as? Context
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    HookRuntime.attachContext(ctx)
+                                }
+                                HookRuntime.log("$TAG captured IconSource instance")
+                            } catch (t: Throwable) {
+                                HookRuntime.logError("$TAG l1 constructor hook failed", t)
+                            }
+                        }
+                    })
+                } catch (t: Throwable) {
+                    HookRuntime.logError("$TAG unable to hook l1 constructor", t)
+                }
+            } else {
+                HookRuntime.log("$TAG l1 constructor not found")
+            }
+
+            // getAppIconAndLabel(ComponentKey, boolean, boolean, boolean, boolean, Continuation)
+            HookRuntime.hook(
+                l1Class,
+                "getAppIconAndLabel",
+                listOf(
+                    profile.componentKeyClass,
+                    "boolean",
+                    "boolean",
+                    "boolean",
+                    "boolean",
+                    "kotlin.coroutines.Continuation"
+                ),
+                label = "IconSource.getAppIconAndLabel",
+                after = after@{
+                    val param = it
+                    val result = param.result ?: return@after
+                    val replaced = styleIconAndLabelResult(
+                        result,
+                        HookRuntime.componentKeyString(param.args?.getOrNull(0)),
+                        profile
+                    )
+                    if (replaced != null && replaced !== result) {
+                        param.result = replaced
+                    }
+                }
+            )
+        }
+
+        if (cacheClass != null) {
+            val ctor = findConstructor(cacheClass) { ctor ->
+                ctor.parameterTypes.isNotEmpty() &&
+                    ctor.parameterTypes[0].name == "android.content.Context"
+            }
+            if (ctor != null) {
+                try {
+                    XposedBridge.hookMethod(ctor, object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            try {
+                                val cache = param.thisObject
+                                IconCacheInvalidator.attachIconCache(cache)
+                                HookRuntime.attachContext(param.args.getOrNull(0) as? Context)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    })
+                } catch (_: Throwable) {
+                }
+            }
+
+            // x(ComponentKey, boolean, long) -> IconAndLabel (synchronous)
+            HookRuntime.hook(
+                cacheClass,
+                "x",
+                listOf(profile.componentKeyClass, "boolean", "long"),
+                label = "f6.d0.x",
+                after = after@{
+                    val param = it
+                    val result = param.result ?: return@after
+                    val replaced = styleIconAndLabelResult(
+                        result,
+                        HookRuntime.componentKeyString(param.args?.getOrNull(0)),
+                        profile
+                    )
+                    if (replaced != null && replaced !== result) {
+                        param.result = replaced
+                    }
+                }
+            )
+
+            // G(ComponentKey, LauncherActivityInfo, boolean, long, ContinuationImpl)
+            HookRuntime.hook(
+                cacheClass,
+                "G",
+                listOf(
+                    profile.componentKeyClass,
+                    "android.content.pm.LauncherActivityInfo",
+                    "boolean",
+                    "long",
+                    "*"
+                ),
+                label = "f6.d0.G",
+                after = after@{
+                    val param = it
+                    val result = param.result ?: return@after
+                    val replaced = styleIconAndLabelResult(
+                        result,
+                        HookRuntime.componentKeyString(param.args?.getOrNull(0)),
+                        profile
+                    )
+                    if (replaced != null && replaced !== result) {
+                        param.result = replaced
+                    }
+                }
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Drawable sources
+    // ---------------------------------------------------------------------
+
+    private fun hookDrawableSources(cl: ClassLoader, profile: HookProfile) {
+        // LauncherActivityInfoWrapper.semGetBadgedIconForIconTray(LauncherActivityInfo, int)
+        val wrapperClass = HookRuntime.targetClass(profile.launcherActivityInfoWrapperClass)
+        if (wrapperClass != null) {
+            HookRuntime.hook(
+                wrapperClass,
+                "semGetBadgedIconForIconTray",
+                listOf("android.content.pm.LauncherActivityInfo", "int"),
+                label = "LauncherActivityInfoWrapper.semGetBadgedIconForIconTray",
+                after = after@{
+                    val param = it
+                    val result = param.result as? Drawable ?: return@after
+                    val info = param.args?.getOrNull(0) as? LauncherActivityInfo
+                    val snapshot = RemoteConfig.current()
+                    if (snapshot.config.isDefault) return@after
+                    val styled = IconStyler.styleDrawable(
+                        HookRuntime.appContext,
+                        result,
+                        HookRuntime.componentKeyString(info),
+                        snapshot.config
+                    )
+                    if (styled != null && styled !== result) {
+                        param.result = styled
+                    }
+                }
+            )
+        }
+
+        // SemWrapperKt.semGetApplicationIconForIconTray(PackageManager, ApplicationInfo, int)
+        val semClass = HookRuntime.targetClass(profile.semWrapperClass) ?: HookRuntime.targetClass("com.honeyspace.sdk.SemWrapperKt")
+        if (semClass != null) {
+            HookRuntime.hook(
+                semClass,
+                "semGetApplicationIconForIconTray",
+                listOf(
+                    "android.content.pm.PackageManager",
+                    "android.content.pm.ApplicationInfo",
+                    "int"
+                ),
+                label = "SemWrapperKt.semGetApplicationIconForIconTray",
+                after = after@{
+                    val param = it
+                    val result = param.result as? Drawable ?: return@after
+                    val info = param.args?.getOrNull(1) as? ApplicationInfo
+                    val snapshot = RemoteConfig.current()
+                    if (snapshot.config.isDefault) return@after
+                    val styled = IconStyler.styleDrawable(
+                        HookRuntime.appContext,
+                        result,
+                        HookRuntime.componentKeyString(info),
+                        snapshot.config
+                    )
+                    if (styled != null && styled !== result) {
+                        param.result = styled
+                    }
+                }
+            )
+        }
+
+        // Optional fallback on framework LauncherActivityInfo.getBadgedIcon(int).
+        try {
+            val laiClass = Class.forName("android.content.pm.LauncherActivityInfo")
+            HookRuntime.hook(
+                laiClass,
+                "getBadgedIcon",
+                listOf("int"),
+                label = "LauncherActivityInfo.getBadgedIcon",
+                after = after@{
+                    val param = it
+                    val result = param.result as? Drawable ?: return@after
+                    val snapshot = RemoteConfig.current()
+                    if (snapshot.config.isDefault) return@after
+                    val info = param.thisObject as? LauncherActivityInfo
+                    val styled = IconStyler.styleDrawable(
+                        HookRuntime.appContext,
+                        result,
+                        HookRuntime.componentKeyString(info),
+                        snapshot.config
+                    )
+                    if (styled != null && styled !== result) {
+                        param.result = styled
+                    }
+                }
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // DrawableKt.toBitmap raster markers
+    // ---------------------------------------------------------------------
+
+    private fun hookToBitmap() {
+        val cl = HookRuntime.classLoader ?: return
+        val drawableKt = try {
+            XposedHelpers.findClass("androidx.core.graphics.drawable.DrawableKt", cl)
+        } catch (t: Throwable) {
+            HookRuntime.log("$TAG DrawableKt not found: ${t.message}")
+            null
+        } ?: return
+        HookRuntime.hook(
+            drawableKt,
+            "toBitmap",
+            listOf(
+                "android.graphics.drawable.Drawable",
+                "int",
+                "int",
+                "android.graphics.Bitmap\$Config"
+            ),
+            label = "DrawableKt.toBitmap",
+            before = before@{
+                val drawable = it.args?.getOrNull(0) as? Drawable ?: return@before
+                Markers.beginRasterization(drawable)
+            },
+            after = after@{
+                Markers.endRasterization(it.result)
+            }
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // PackageEventOperator
+    // ---------------------------------------------------------------------
+
+    private fun hookPackageEvents(cl: ClassLoader, profile: HookProfile) {
+        val operatorClass = HookRuntime.targetClass(profile.packageEventOperatorClass)
+        if (operatorClass == null) {
+            HookRuntime.log("$TAG PackageEventOperator class missing")
+            return
+        }
+
+        // handlePackageAdded(List, PackageOperation$Added, Function2, Function1, Function2, Continuation)
+        hookObserved(
+            operatorClass,
+            "handlePackageAdded",
+            { m ->
+                m.parameterCount == 6 &&
+                    m.parameterTypes.getOrNull(1)?.name?.endsWith("PackageOperation\$Added") == true
+            },
+            "PackageEventOperator.handlePackageAdded"
+        ) { param ->
+            val pkg = packageFromEvent(param.args?.getOrNull(1))
+            HookRuntime.log("$TAG handlePackageAdded package=$pkg")
+            if (!RemoteConfig.current().config.isDefault) {
+                IconCacheInvalidator.flush("ios-oneui:added:$pkg")
+            }
+        }
+
+        // handlePackageChanged(List, PackageOperation$Changed, boolean, Function2, Function1 x5, Continuation)
+        hookObserved(
+            operatorClass,
+            "handlePackageChanged",
+            { m ->
+                m.parameterCount == 10 &&
+                    m.parameterTypes.getOrNull(1)?.name?.endsWith("PackageOperation\$Changed") == true
+            },
+            "PackageEventOperator.handlePackageChanged"
+        ) { param ->
+            val pkg = packageFromEvent(param.args?.getOrNull(1))
+            HookRuntime.log("$TAG handlePackageChanged package=$pkg")
+            if (!RemoteConfig.current().config.isDefault) {
+                IconCacheInvalidator.flush("ios-oneui:changed:$pkg")
+            }
+        }
+
+        // handleIconCacheUpdated(List, Continuation)
+        hookObserved(
+            operatorClass,
+            "handleIconCacheUpdated",
+            { m -> m.parameterCount == 2 },
+            "PackageEventOperator.handleIconCacheUpdated"
+        ) { _ ->
+            // Launcher already invalidated its own cache; drop our derived
+            // silhouette/bitmap caches so the next load re-styles cleanly.
+            IconStyler.clearCaches()
+        }
+
+        // updateIconAndLabel(AppItem, Continuation)
+        hookObserved(
+            operatorClass,
+            "updateIconAndLabel",
+            { m ->
+                m.parameterCount == 2 &&
+                    m.parameterTypes.getOrNull(0)?.name == profile.appItemClass
+            },
+            "PackageEventOperator.updateIconAndLabel"
+        ) { param ->
+            val result = param.result
+            if (result != null && result.javaClass.name == profile.iconAndLabelClass) {
+                val appItem = param.args?.getOrNull(0)
+                val component = try {
+                    XposedHelpers.callMethod(appItem, "getComponent")
+                } catch (_: Throwable) {
+                    null
+                }
+                val replaced = styleIconAndLabelResult(
+                    result,
+                    HookRuntime.componentKeyString(component),
+                    profile
+                )
+                if (replaced != null && replaced !== result) {
+                    param.result = replaced
+                }
+            }
+        }
+
+        // updateAppItemIconAndLabel(AppItem, IconAndLabel) - synchronous helper.
+        hookObserved(
+            operatorClass,
+            "updateAppItemIconAndLabel",
+            { m ->
+                m.parameterCount == 2 &&
+                    m.parameterTypes.getOrNull(1)?.name == profile.iconAndLabelClass
+            },
+            "PackageEventOperator.updateAppItemIconAndLabel"
+        ) { param ->
+            val appItem = param.args?.getOrNull(0)
+            val iconAndLabel = param.args?.getOrNull(1) ?: return@hookObserved
+            val component = try {
+                XposedHelpers.callMethod(appItem, "getComponent")
+            } catch (_: Throwable) {
+                null
+            }
+            val replaced = styleIconAndLabelResult(
+                iconAndLabel,
+                HookRuntime.componentKeyString(component),
+                profile
+            )
+            if (replaced != null && replaced !== iconAndLabel) {
+                // In-place bitmap update keeps the badge/update path unchanged.
+                val styledBitmap = try {
+                    XposedHelpers.callMethod(replaced, "getIcon") as? Bitmap
+                } catch (_: Throwable) {
+                    null
+                }
+                if (styledBitmap != null) {
+                    try {
+                        XposedHelpers.setObjectField(iconAndLabel, "icon", styledBitmap)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+    }
+
+    private fun hookObserved(
+        clazz: Class<*>,
+        methodName: String,
+        predicate: (Method) -> Boolean,
+        label: String,
+        after: (XC_MethodHook.MethodHookParam) -> Unit
+    ) {
+        val method = HookRuntime.findMethodByNames(clazz, methodName, null, predicate)
+        if (method == null) {
+            HookRuntime.log("$TAG hook target missing: $label")
+            return
+        }
+        HookRuntime.hookResolved(method, label, null, after)
+    }
+
+    private fun packageFromEvent(event: Any?): String {
+        if (event == null) return "?"
+        return try {
+            XposedHelpers.callMethod(event, "getPackageName") as? String ?: event.toString()
+        } catch (_: Throwable) {
+            event.toString()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // IconAndLabel substitution
+    // ---------------------------------------------------------------------
+
+    /**
+     * Applies bitmap-level fallback styling to an IconAndLabel returned by
+     * `l1.getAppIconAndLabel`, `f6.d0.x` or `f6.d0.G`. If the bitmap was
+     * already produced from a styled drawable (marked by DrawableKt.toBitmap)
+     * this is a cheap no-op.
+     */
+    private fun styleIconAndLabelResult(
+        result: Any,
+        componentKey: String,
+        profile: HookProfile
+    ): Any? {
+        if (result.javaClass.name != profile.iconAndLabelClass) return null
+        val snapshot = RemoteConfig.current()
+        if (snapshot.config.isDefault) return result
+        val original = try {
+            XposedHelpers.callMethod(result, "getIcon") as? Bitmap
+        } catch (_: Throwable) {
+            null
+        } ?: return result
+        val mark = Markers.bitmapMark(original)
+        if (mark != null && mark.styleHash == snapshot.styleHash) return result
+        val styled = IconStyler.styleBitmap(
+            HookRuntime.appContext,
+            original,
+            componentKey,
+            snapshot.config
+        ) ?: return result
+        if (styled === original) return result
+        val label = try {
+            XposedHelpers.callMethod(result, "getLabel") as? CharSequence ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+        return try {
+            val ctor: Constructor<*> = result.javaClass.getConstructor(
+                Bitmap::class.java,
+                CharSequence::class.java
+            )
+            ctor.newInstance(styled, label)
+        } catch (t: Throwable) {
+            HookRuntime.logError("$TAG unable to construct IconAndLabel", t)
+            result
+        }
+    }
+
+    private fun findConstructor(
+        clazz: Class<*>,
+        predicate: (Constructor<*>) -> Boolean
+    ): Constructor<*>? {
+        return clazz.declaredConstructors.firstOrNull(predicate)
+    }
+}
+===== app/src/main/java/com/iosoneui/icons/hooks/IconCacheInvalidator.kt =====
+package com.iosoneui.icons.hooks
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+
+/**
+ * Flushes One UI Home's icon caches without touching launcher.db.
+ *
+ * The IconSource (`l1`) instance is captured from its constructor. We call the
+ * coroutine entry point `clearIconCacheAndDB(reason, updateCacheOnly=true,
+ * forceClear=false, continuation)` using a Continuation proxy implementing the
+ * launcher's own Kotlin interface. As an immediate, synchronous supplement we
+ * also clear the in-memory `f6.d0` icon map through `k(reason, false)`, so the
+ * launcher is guaranteed to re-request icons from our drawable hooks even if
+ * the coroutine path defers disk work.
+ */
+object IconCacheInvalidator {
+    private const val TAG = "IconCacheInvalidator"
+
+    private var iconSourceRef: WeakReference<Any>? = null
+    private var iconCacheRef: WeakReference<Any>? = null
+
+    @Volatile
+    private var lastFlushAt = 0L
+
+    fun attachIconSource(instance: Any) {
+        iconSourceRef = WeakReference(instance)
+    }
+
+    fun attachIconCache(instance: Any) {
+        iconCacheRef = WeakReference(instance)
+    }
+
+    fun iconCacheInstance(): Any? = iconCacheRef?.get()
+
+    fun flush(reason: String, bypassThrottle: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!bypassThrottle && now - lastFlushAt < 500L) return
+        lastFlushAt = now
+
+        val handler = Handler(Looper.getMainLooper())
+        val run = Runnable {
+            try {
+                clearInMemoryCache(reason)
+            } catch (t: Throwable) {
+                HookRuntime.logError("$TAG in-memory clear failed", t)
+            }
+            try {
+                clearThroughIconSource(reason)
+            } catch (t: Throwable) {
+                HookRuntime.logError("$TAG IconSource clear failed", t)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            handler.post(run)
+        } else {
+            handler.post(run)
+        }
+    }
+
+    private fun clearInMemoryCache(reason: String) {
+        val cache = iconCacheInstance() ?: return
+        val method: Method? = HookRuntime.findMethodByNames(
+            cache.javaClass,
+            "k",
+            listOf("java.lang.String", "boolean")
+        )
+        if (method != null) {
+            method.invoke(cache, reason, false)
+            HookRuntime.log("$TAG cleared f6.d0 in-memory cache: $reason")
+        } else {
+            HookRuntime.log("$TAG f6.d0.k not found; relying on IconSource clear")
+        }
+    }
+
+    private fun clearThroughIconSource(reason: String) {
+        val source = iconSourceRef?.get() ?: return
+        val method = HookRuntime.findMethodByNames(
+            source.javaClass,
+            "clearIconCacheAndDB",
+            listOf(
+                "java.lang.String",
+                "boolean",
+                "boolean",
+                "kotlin.coroutines.Continuation"
+            )
+        ) ?: HookRuntime.findMethodByNames(
+            source.javaClass,
+            "clearIconCacheAndDB",
+            null
+        ) { it.parameterTypes.size == 4 }
+        if (method == null) {
+            HookRuntime.log("$TAG clearIconCacheAndDB not found")
+            return
+        }
+        val targetLoader = source.javaClass.classLoader ?: HookRuntime.classLoader ?: return
+        val continuation = HookRuntime.createTargetContinuation(targetLoader)
+            ?: return
+        try {
+            method.invoke(source, reason, true, false, continuation)
+            HookRuntime.log("$TAG clearIconCacheAndDB invoked: $reason")
+        } catch (t: Throwable) {
+            HookRuntime.logError("$TAG clearIconCacheAndDB invocation failed", t)
+        }
+    }
+}
